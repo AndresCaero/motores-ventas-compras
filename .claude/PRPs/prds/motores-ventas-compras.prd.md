@@ -159,5 +159,5 @@ Las fases 3 y 4 solo leen datos de la fase 2 y tocan pantallas distintas, así q
 | Decisión | Elección | Alternativas | Justificación |
 |---|---|---|---|
 | Tipo de cambio | Uno por operación | Oficial BCB fijo; uno por día | Decisión del dueño; refleja el valor real de cada operación |
-| Repositorio | Privado en GitHub | Público | Datos de negocio |
+| Repositorio | Público en GitHub (decisión del dueño, 2026-11-28; antes privado) | Privado | El código no contiene datos del negocio ni secretos: los datos están en Neon y los secretos solo en `.env` y en Vercel |
 | Stack | El de ADR-0001 | Otros | Ya probado en `farmacia-ucebol` |
