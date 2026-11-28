@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+/* =====================================================================
+   Motores · Ventas y compras
+   Taller y mostrador: tinta oscura, papel cálido y un acento de aceite.
+   ===================================================================== */
+
+@theme {
+  --color-papel: #f6f3ee;
+  --color-carton: #ffffff;
+  --color-tinta: #1d232b;
+  --color-tinta-suave: #4a5461;
+  --color-filete: #d9d3c8;
+  --color-aceite: #b45309; /* acento, AA sobre papel */
+  --color-aceite-claro: #fde7c8;
+  --color-ok: #2f6f3e;
+
+  --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "Segoe UI Mono", monospace;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+
+  body {
+    background-color: var(--color-papel);
+    color: var(--color-tinta);
+    font-family: var(--font-sans);
+  }
+}

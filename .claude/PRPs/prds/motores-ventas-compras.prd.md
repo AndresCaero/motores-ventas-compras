@@ -109,7 +109,7 @@ Registrar una compra (proveedor, motores o repuestos, moneda, tipo de cambio) �
 
 | # | Fase | Descripción | Estado | Paralelo | Depende | Plan PRP |
 |---|---|---|---|---|---|---|
-| 1 | Base y modelo de datos | Proyecto Next.js, Neon, Prisma, Better Auth, esquema de motores, repuestos, compras, ventas y monedas | pending | - | - | - |
+| 1 | Base y modelo de datos | Proyecto Next.js, Neon, Prisma, Better Auth, esquema de motores, repuestos, compras, ventas y monedas | complete | - | - | [fase-1](../plans/fase-1-base-y-modelo-de-datos.plan.md) |
 | 2 | Compras, ventas y stock | Formularios con moneda y tipo de cambio; stock automático | pending | - | 1 | - |
 | 3 | Reportes Excel y PDF | Ventas, compras y margen por rango en Bs y USD | pending | con 4 | 2 | - |
 | 4 | Panel e inventario | Resumen del mes, stock actual, motores en stock con su costo | pending | con 3 | 2 | - |

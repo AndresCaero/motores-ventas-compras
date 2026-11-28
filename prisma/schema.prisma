@@ -1,0 +1,309 @@
+// =====================================================================
+//  Motores · Ventas y compras
+//  Base de datos: PostgreSQL (Neon) · ORM: Prisma 7
+//
+//  Reglas de dinero (ADR-0002):
+//  - Montos siempre en enteros: centavos de la moneda de la operación.
+//  - Cada compra y venta guarda su moneda y su tipo de cambio
+//    (Bs por 1 USD, 4 decimales). Los montos en la otra moneda se
+//    calculan con ese valor en `src/lib/money`, nunca con el de hoy.
+// =====================================================================
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------
+//  Enumeraciones
+// ---------------------------------------------------------------------
+
+enum Role {
+  ADMIN
+  VENDEDOR
+}
+
+/// Moneda de la operación (código ISO 4217).
+enum Currency {
+  BOB // bolivianos
+  USD // dólares estadounidenses
+}
+
+enum EngineCondition {
+  NUEVO
+  USADO
+  REACONDICIONADO
+}
+
+enum FuelType {
+  GASOLINA
+  DIESEL
+  GNV
+  OTRO
+}
+
+enum EngineStatus {
+  EN_STOCK
+  RESERVADO
+  VENDIDO
+  DESARMADO // se vende por partes (flujo a definir en la fase 2)
+  BAJA
+}
+
+enum PaymentMethod {
+  EFECTIVO
+  TRANSFERENCIA
+  QR
+  TARJETA
+  OTRO
+}
+
+enum OperationStatus {
+  REGISTRADA
+  ANULADA
+}
+
+// ---------------------------------------------------------------------
+//  Usuarios (tablas de Better Auth)
+// ---------------------------------------------------------------------
+
+model User {
+  id            String   @id
+  name          String
+  email         String   @unique
+  emailVerified Boolean  @default(false)
+  image         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  role Role @default(VENDEDOR)
+
+  sessions  Session[]
+  accounts  Account[]
+  purchases Purchase[]
+  sales     Sale[]
+
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+// ---------------------------------------------------------------------
+//  Terceros
+// ---------------------------------------------------------------------
+
+model Supplier {
+  id        String   @id @default(cuid())
+  name      String
+  nit       String?  @unique
+  phone     String?
+  email     String?
+  city      String?
+  country   String?
+  notes     String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  purchases Purchase[]
+
+  @@index([name])
+}
+
+model Customer {
+  id        String   @id @default(cuid())
+  name      String
+  ciNit     String?  @unique // CI o NIT
+  phone     String?
+  email     String?
+  city      String?
+  notes     String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  sales Sale[]
+
+  @@index([name])
+}
+
+// ---------------------------------------------------------------------
+//  Catálogo
+// ---------------------------------------------------------------------
+
+/// Un motor es una unidad física, identificada por su número de motor.
+model Engine {
+  id                 String          @id @default(cuid())
+  serialNumber       String          @unique // número de motor (grabado en el bloque)
+  code               String // código del fabricante, p. ej. 1KD-FTV
+  brand              String
+  model              String
+  displacementCc     Int? // cilindrada en cm³
+  fuel               FuelType
+  year               Int?
+  compatibleVehicles String? // p. ej. "Toyota Hilux 2005-2015"
+  condition          EngineCondition
+  status             EngineStatus    @default(EN_STOCK)
+  notes              String?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+
+  purchaseItem PurchaseItem? // la compra con la que entró (costo)
+  saleItems    SaleItem[] // más de una solo si una venta se anuló
+
+  @@index([status])
+  @@index([brand, model])
+}
+
+/// Repuesto con stock por cantidad.
+model SparePart {
+  id             String   @id @default(cuid())
+  sku            String   @unique
+  name           String
+  brand          String?
+  compatibleWith String?
+  unit           String   @default("unidad")
+  stock          Int      @default(0)
+  minStock       Int      @default(0)
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  purchaseItems PurchaseItem[]
+  saleItems     SaleItem[]
+
+  @@index([name])
+}
+
+// ---------------------------------------------------------------------
+//  Operaciones
+// ---------------------------------------------------------------------
+
+model Purchase {
+  id           String          @id @default(cuid())
+  number       Int             @unique @default(autoincrement()) // n.º de compra visible
+  date         DateTime        @default(now())
+  supplierId   String
+  supplier     Supplier        @relation(fields: [supplierId], references: [id])
+  currency     Currency
+  exchangeRate Decimal         @db.Decimal(10, 4) // Bs por 1 USD en esta operación
+  totalCents   Int // en la moneda de la operación
+  status       OperationStatus @default(REGISTRADA)
+  notes        String?
+  createdById  String
+  createdBy    User            @relation(fields: [createdById], references: [id])
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  items PurchaseItem[]
+
+  @@index([date])
+  @@index([supplierId])
+}
+
+/// Línea de compra: un motor (cantidad 1) o un repuesto, nunca los dos.
+model PurchaseItem {
+  id            String     @id @default(cuid())
+  purchaseId    String
+  purchase      Purchase   @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  engineId      String?    @unique
+  engine        Engine?    @relation(fields: [engineId], references: [id])
+  sparePartId   String?
+  sparePart     SparePart? @relation(fields: [sparePartId], references: [id])
+  quantity      Int
+  unitCostCents Int // en la moneda de la compra
+  subtotalCents Int
+
+  @@index([purchaseId])
+  @@index([sparePartId])
+}
+
+model Sale {
+  id            String          @id @default(cuid())
+  number        Int             @unique @default(autoincrement()) // n.º de venta visible
+  date          DateTime        @default(now())
+  customerId    String
+  customer      Customer        @relation(fields: [customerId], references: [id])
+  currency      Currency
+  exchangeRate  Decimal         @db.Decimal(10, 4) // Bs por 1 USD en esta operación
+  totalCents    Int // en la moneda de la operación
+  paymentMethod PaymentMethod
+  status        OperationStatus @default(REGISTRADA)
+  notes         String?
+  createdById   String
+  createdBy     User            @relation(fields: [createdById], references: [id])
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  items SaleItem[]
+
+  @@index([date])
+  @@index([customerId])
+}
+
+/// Línea de venta: un motor (cantidad 1) o un repuesto, nunca los dos.
+model SaleItem {
+  id             String     @id @default(cuid())
+  saleId         String
+  sale           Sale       @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  engineId       String?
+  engine         Engine?    @relation(fields: [engineId], references: [id])
+  sparePartId    String?
+  sparePart      SparePart? @relation(fields: [sparePartId], references: [id])
+  quantity       Int
+  unitPriceCents Int // en la moneda de la venta
+  subtotalCents  Int
+
+  @@index([saleId])
+  @@index([engineId])
+  @@index([sparePartId])
+}

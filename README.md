@@ -2,7 +2,19 @@
 
 Sistema para el emprendimiento de motores de autos y camionetas y sus repuestos: compras y ventas con el tipo de cambio de cada operación, stock automático y reportes descargables (Excel y PDF) en bolivianos y dólares.
 
-**Estado:** planificado. Todavía no hay código; el plan está listo para la fase 1.
+**Estado:** fase 1 completa (base y modelo de datos). Sigue la fase 2: compras, ventas y stock.
+
+## Puesta en marcha
+
+```bash
+pnpm install
+cp .env.example .env   # completar las cadenas de Neon (rama dev) y los secretos
+pnpm db:migrate
+pnpm db:seed
+pnpm dev
+```
+
+Usuarios de prueba del seed: `admin@motores.test` y `vendedor@motores.test`, con la contraseña de `SEED_PASSWORD`.
 
 ## Documentos
 

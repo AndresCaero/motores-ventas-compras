@@ -20,7 +20,25 @@ Next.js 16 tiene cambios incompatibles: leer `node_modules/next/dist/docs/` ante
 
 ## Comandos
 
-Por definir en la fase 1 (`pnpm dev`, `pnpm build`, `pnpm test`, `pnpm lint`, `pnpm typecheck`).
+```bash
+pnpm install        # instala y genera el cliente de Prisma
+pnpm dev            # http://localhost:3000
+pnpm build          # prisma generate + next build (necesita DATABASE_URL en .env)
+pnpm lint
+pnpm typecheck      # next typegen + tsc --noEmit
+pnpm test           # Vitest (módulo money)
+pnpm db:migrate     # migraciones contra la rama dev de Neon (DIRECT_URL)
+pnpm db:seed        # datos de ejemplo, idempotente (SEED_PASSWORD)
+pnpm db:studio
+```
+
+Configuración: copiar `.env.example` a `.env`. Base de datos: proyecto Neon `motores-ventas-compras` (São Paulo), ramas `production` y `dev`; en local se usa `dev`.
+
+## Dónde está cada cosa
+
+- `src/lib/money/`: único módulo de dinero. Montos en centavos (`number` entero), tipo de cambio como entero en diezmilésimas (`rateE4`, 6,9600 → 69600), conversión con `bigint` y redondeo bancario.
+- `prisma/schema.prisma`: modelos; las reglas que Prisma no modela (CHECK) están escritas a mano en la migración inicial.
+- `src/lib/db.ts`, `src/lib/auth.ts`, `src/lib/dal.ts`: Prisma + Neon, Better Auth (sin registro público; roles `ADMIN` y `VENDEDOR`) y la capa que lee la sesión.
 
 ## Reglas del proyecto
 
