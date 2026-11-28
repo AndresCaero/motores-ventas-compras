@@ -3,17 +3,24 @@
 /* =====================================================================
    Motores · Ventas y compras
    Taller y mostrador: tinta oscura, papel cálido y un acento de aceite.
+   Se usa en el celular, en el mostrador y a pleno sol: tema claro,
+   contraste alto, cifras tabulares y objetivos táctiles de 44 px.
    ===================================================================== */
 
 @theme {
   --color-papel: #f6f3ee;
   --color-carton: #ffffff;
+  --color-banco: #efebe4; /* fondo de filas y zonas secundarias */
   --color-tinta: #1d232b;
   --color-tinta-suave: #4a5461;
   --color-filete: #d9d3c8;
   --color-aceite: #b45309; /* acento, AA sobre papel */
+  --color-aceite-oscuro: #8a3f06;
   --color-aceite-claro: #fde7c8;
   --color-ok: #2f6f3e;
+  --color-ok-claro: #e3f1e6;
+  --color-alerta: #b42318;
+  --color-alerta-claro: #fde8e6;
 
   --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", "Segoe UI Mono", monospace;
@@ -28,5 +35,132 @@
     background-color: var(--color-papel);
     color: var(--color-tinta);
     font-family: var(--font-sans);
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-aceite);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .caja {
+    background: var(--color-carton);
+    border: 1px solid var(--color-filete);
+    border-radius: 0.5rem;
+  }
+
+  .etiqueta {
+    display: block;
+    margin-bottom: 0.3rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--color-tinta-suave);
+  }
+
+  .campo {
+    display: block;
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.75rem;
+    background: var(--color-carton);
+    border: 1px solid var(--color-filete);
+    border-radius: 0.375rem;
+    font-size: 1rem; /* evita el zoom automático en iOS */
+    color: var(--color-tinta);
+  }
+  .campo:focus {
+    border-color: var(--color-aceite);
+    outline: 2px solid var(--color-aceite-claro);
+    outline-offset: 0;
+  }
+  .campo[aria-invalid="true"] {
+    border-color: var(--color-alerta);
+  }
+
+  .boton {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 1rem;
+    border-radius: 0.375rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background-color 120ms ease-out;
+    cursor: pointer;
+  }
+  .boton:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+  .boton-primario {
+    background: var(--color-tinta);
+    color: #fff;
+  }
+  .boton-primario:hover:not(:disabled) {
+    background: #000;
+  }
+  .boton-acento {
+    background: var(--color-aceite);
+    color: #fff;
+  }
+  .boton-acento:hover:not(:disabled) {
+    background: var(--color-aceite-oscuro);
+  }
+  .boton-linea {
+    background: var(--color-carton);
+    border: 1px solid var(--color-filete);
+    color: var(--color-tinta);
+  }
+  .boton-linea:hover:not(:disabled) {
+    background: var(--color-banco);
+  }
+  .boton-peligro {
+    background: var(--color-carton);
+    border: 1px solid var(--color-alerta);
+    color: var(--color-alerta);
+  }
+  .boton-peligro:hover:not(:disabled) {
+    background: var(--color-alerta-claro);
+  }
+
+  .tabla {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.925rem;
+  }
+  .tabla th {
+    padding: 0.5rem 0.75rem;
+    text-align: left;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--color-tinta-suave);
+    background: var(--color-banco);
+    border-bottom: 1px solid var(--color-filete);
+    white-space: nowrap;
+  }
+  .tabla td {
+    padding: 0.6rem 0.75rem;
+    border-bottom: 1px solid var(--color-filete);
+    vertical-align: top;
+  }
+  .tabla tr:last-child td {
+    border-bottom: 0;
+  }
+  .tabla .num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .tabla tfoot td {
+    font-weight: 700;
+    background: var(--color-banco);
+    border-top: 2px solid var(--color-tinta);
+  }
+
+  .cifra {
+    font-variant-numeric: tabular-nums;
   }
 }

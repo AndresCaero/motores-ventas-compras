@@ -110,9 +110,9 @@ Registrar una compra (proveedor, motores o repuestos, moneda, tipo de cambio) �
 | # | Fase | Descripción | Estado | Paralelo | Depende | Plan PRP |
 |---|---|---|---|---|---|---|
 | 1 | Base y modelo de datos | Proyecto Next.js, Neon, Prisma, Better Auth, esquema de motores, repuestos, compras, ventas y monedas | complete | - | - | [fase-1](../plans/fase-1-base-y-modelo-de-datos.plan.md) |
-| 2 | Compras, ventas y stock | Formularios con moneda y tipo de cambio; stock automático | pending | - | 1 | - |
-| 3 | Reportes Excel y PDF | Ventas, compras y margen por rango en Bs y USD | pending | con 4 | 2 | - |
-| 4 | Panel e inventario | Resumen del mes, stock actual, motores en stock con su costo | pending | con 3 | 2 | - |
+| 2 | Compras, ventas y stock | Formularios con moneda y tipo de cambio; stock automático | complete | - | 1 | [fase-2](../plans/fase-2-compras-ventas-stock.plan.md) |
+| 3 | Reportes Excel y PDF | Ventas, compras y margen por rango en Bs y USD | complete | con 4 | 2 | [fase-3](../plans/fase-3-reportes.plan.md) |
+| 4 | Panel e inventario | Resumen del mes, stock actual, motores en stock con su costo | complete | con 3 | 2 | [fase-4](../plans/fase-4-panel-e-inventario.plan.md) |
 | 5 | Crédito y costos extra | Pagos parciales, cuentas por cobrar y pagar, costos de importación | pending | - | 3, 4 | - |
 
 ### Detalle de fases

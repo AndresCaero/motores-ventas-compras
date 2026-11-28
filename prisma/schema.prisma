@@ -82,10 +82,12 @@ model User {
 
   role Role @default(VENDEDOR)
 
-  sessions  Session[]
-  accounts  Account[]
-  purchases Purchase[]
-  sales     Sale[]
+  sessions          Session[]
+  accounts          Account[]
+  purchases         Purchase[] @relation("PurchaseCreatedBy")
+  sales             Sale[]     @relation("SaleCreatedBy")
+  annulledPurchases Purchase[] @relation("PurchaseAnnulledBy")
+  annulledSales     Sale[]     @relation("SaleAnnulledBy")
 
   @@map("user")
 }
@@ -206,17 +208,21 @@ model Engine {
 
 /// Repuesto con stock por cantidad.
 model SparePart {
-  id             String   @id @default(cuid())
-  sku            String   @unique
-  name           String
-  brand          String?
-  compatibleWith String?
-  unit           String   @default("unidad")
-  stock          Int      @default(0)
-  minStock       Int      @default(0)
-  active         Boolean  @default(true)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id              String   @id @default(cuid())
+  sku             String   @unique
+  name            String
+  brand           String?
+  compatibleWith  String?
+  unit            String   @default("unidad")
+  stock           Int      @default(0)
+  minStock        Int      @default(0)
+  // Costo promedio ponderado por unidad, llevado en cada moneda (cada compra
+  // convertida con su propio tipo de cambio).
+  avgCostBobCents Int      @default(0)
+  avgCostUsdCents Int      @default(0)
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   purchaseItems PurchaseItem[]
   saleItems     SaleItem[]
@@ -240,7 +246,11 @@ model Purchase {
   status       OperationStatus @default(REGISTRADA)
   notes        String?
   createdById  String
-  createdBy    User            @relation(fields: [createdById], references: [id])
+  createdBy    User            @relation("PurchaseCreatedBy", fields: [createdById], references: [id])
+  annulledAt   DateTime?
+  annulReason  String?
+  annulledById String?
+  annulledBy   User?           @relation("PurchaseAnnulledBy", fields: [annulledById], references: [id])
   createdAt    DateTime        @default(now())
   updatedAt    DateTime        @updatedAt
 
@@ -280,7 +290,11 @@ model Sale {
   status        OperationStatus @default(REGISTRADA)
   notes         String?
   createdById   String
-  createdBy     User            @relation(fields: [createdById], references: [id])
+  createdBy     User            @relation("SaleCreatedBy", fields: [createdById], references: [id])
+  annulledAt    DateTime?
+  annulReason   String?
+  annulledById  String?
+  annulledBy    User?           @relation("SaleAnnulledBy", fields: [annulledById], references: [id])
   createdAt     DateTime        @default(now())
   updatedAt     DateTime        @updatedAt
 
@@ -302,6 +316,10 @@ model SaleItem {
   quantity       Int
   unitPriceCents Int // en la moneda de la venta
   subtotalCents  Int
+  // Foto del costo de la línea al momento de vender, en cada moneda: el margen
+  // histórico no cambia aunque después cambie el costo promedio.
+  costBobCents   Int        @default(0)
+  costUsdCents   Int        @default(0)
 
   @@index([saleId])
   @@index([engineId])

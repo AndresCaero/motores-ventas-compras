@@ -1,0 +1,256 @@
+import "server-only";
+import { prisma } from "@/lib/db";
+import { dayRange, lastMonths, monthBounds } from "@/lib/fechas";
+import { parseRate, toBothCurrencies } from "@/lib/money/money";
+import { lastExchangeRate } from "@/lib/operations/service";
+import { buildReport, type PurchaseInput, type SaleInput } from "@/lib/reports/build";
+import { monthlySeries, stockValuation } from "@/lib/dashboard";
+
+// ---------------------------------------------------------------------
+//  Formularios
+// ---------------------------------------------------------------------
+
+export async function purchaseFormOptions() {
+  const [suppliers, parts, lastRate] = await Promise.all([
+    prisma.supplier.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+    prisma.sparePart.findMany({ where: { active: true }, select: { id: true, sku: true, name: true, stock: true }, orderBy: { sku: "asc" } }),
+    lastExchangeRate(),
+  ]);
+  return { suppliers, parts, lastRate };
+}
+
+export async function saleFormOptions() {
+  const [customers, engines, parts, lastRate] = await Promise.all([
+    prisma.customer.findMany({ where: { active: true }, select: { id: true, name: true, ciNit: true }, orderBy: { name: "asc" } }),
+    prisma.engine.findMany({
+      where: { status: "EN_STOCK" },
+      select: { id: true, serialNumber: true, code: true, brand: true, model: true, year: true },
+      orderBy: [{ brand: "asc" }, { code: "asc" }],
+    }),
+    prisma.sparePart.findMany({
+      where: { active: true, stock: { gt: 0 } },
+      select: { id: true, sku: true, name: true, stock: true },
+      orderBy: { sku: "asc" },
+    }),
+    lastExchangeRate(),
+  ]);
+  return { customers, engines, parts, lastRate };
+}
+
+// ---------------------------------------------------------------------
+//  Listas y detalle
+// ---------------------------------------------------------------------
+
+export async function listPurchases(desde: string, hasta: string) {
+  const rows = await prisma.purchase.findMany({
+    where: { date: dayRange(desde, hasta) },
+    include: { supplier: { select: { name: true } }, _count: { select: { items: true } } },
+    orderBy: [{ date: "desc" }, { number: "desc" }],
+  });
+  return rows.map((p) => {
+    const rateE4 = parseRate(p.exchangeRate);
+    return { ...p, rateE4, both: toBothCurrencies({ cents: p.totalCents, currency: p.currency }, rateE4) };
+  });
+}
+
+export async function listSales(desde: string, hasta: string) {
+  const rows = await prisma.sale.findMany({
+    where: { date: dayRange(desde, hasta) },
+    include: { customer: { select: { name: true } }, _count: { select: { items: true } } },
+    orderBy: [{ date: "desc" }, { number: "desc" }],
+  });
+  return rows.map((s) => {
+    const rateE4 = parseRate(s.exchangeRate);
+    return { ...s, rateE4, both: toBothCurrencies({ cents: s.totalCents, currency: s.currency }, rateE4) };
+  });
+}
+
+export async function getPurchase(id: string) {
+  const p = await prisma.purchase.findUnique({
+    where: { id },
+    include: {
+      supplier: true,
+      createdBy: { select: { name: true } },
+      annulledBy: { select: { name: true } },
+      items: { include: { engine: true, sparePart: true }, orderBy: { id: "asc" } },
+    },
+  });
+  return p ? { ...p, rateE4: parseRate(p.exchangeRate) } : null;
+}
+
+export async function getSale(id: string) {
+  const s = await prisma.sale.findUnique({
+    where: { id },
+    include: {
+      customer: true,
+      createdBy: { select: { name: true } },
+      annulledBy: { select: { name: true } },
+      items: { include: { engine: true, sparePart: true }, orderBy: { id: "asc" } },
+    },
+  });
+  return s ? { ...s, rateE4: parseRate(s.exchangeRate) } : null;
+}
+
+// ---------------------------------------------------------------------
+//  Inventario y contactos
+// ---------------------------------------------------------------------
+
+const engineWithCost = {
+  purchaseItem: {
+    select: {
+      subtotalCents: true,
+      purchase: { select: { id: true, number: true, currency: true, exchangeRate: true, status: true, date: true } },
+    },
+  },
+} as const;
+
+export async function inventory() {
+  const [engines, parts] = await Promise.all([
+    prisma.engine.findMany({ include: engineWithCost, orderBy: [{ status: "asc" }, { brand: "asc" }, { code: "asc" }] }),
+    prisma.sparePart.findMany({ orderBy: { sku: "asc" } }),
+  ]);
+  const enginesOut = engines.map((e) => {
+    const pi = e.purchaseItem;
+    const cost =
+      pi && pi.purchase.status === "REGISTRADA"
+        ? { cents: pi.subtotalCents, currency: pi.purchase.currency, rateE4: parseRate(pi.purchase.exchangeRate) }
+        : null;
+    return { ...e, cost, costBoth: cost ? toBothCurrencies(cost, cost.rateE4) : null };
+  });
+  return {
+    engines: enginesOut,
+    parts,
+    valuation: stockValuation(
+      enginesOut.filter((e) => e.status === "EN_STOCK"),
+      parts.filter((p) => p.active),
+    ),
+  };
+}
+
+export async function contacts() {
+  const [suppliers, customers] = await Promise.all([
+    prisma.supplier.findMany({ include: { _count: { select: { purchases: true } } }, orderBy: { name: "asc" } }),
+    prisma.customer.findMany({ include: { _count: { select: { sales: true } } }, orderBy: { name: "asc" } }),
+  ]);
+  return { suppliers, customers };
+}
+
+export async function listUsers() {
+  return prisma.user.findMany({ select: { id: true, name: true, email: true, role: true, createdAt: true }, orderBy: { createdAt: "asc" } });
+}
+
+// ---------------------------------------------------------------------
+//  Reportes y panel
+// ---------------------------------------------------------------------
+
+async function reportInputs(range: { gte: Date; lt: Date }) {
+  const [sales, purchases] = await Promise.all([
+    prisma.sale.findMany({
+      where: { date: range, status: "REGISTRADA" },
+      include: { customer: { select: { name: true } }, items: { include: { engine: true, sparePart: true }, orderBy: { id: "asc" } } },
+      orderBy: [{ date: "asc" }, { number: "asc" }],
+    }),
+    prisma.purchase.findMany({
+      where: { date: range, status: "REGISTRADA" },
+      include: { supplier: { select: { name: true } } },
+      orderBy: [{ date: "asc" }, { number: "asc" }],
+    }),
+  ]);
+  const saleInputs: SaleInput[] = sales.map((s) => ({
+    id: s.id,
+    number: s.number,
+    date: s.date,
+    customer: s.customer.name,
+    currency: s.currency,
+    rateE4: parseRate(s.exchangeRate),
+    totalCents: s.totalCents,
+    paymentMethod: s.paymentMethod,
+    status: s.status,
+    items: s.items.map((i) => ({
+      description: i.engine
+        ? `Motor ${i.engine.code} n.º ${i.engine.serialNumber}`
+        : `${i.sparePart?.sku ?? ""} ${i.sparePart?.name ?? ""}`.trim(),
+      quantity: i.quantity,
+      subtotalCents: i.subtotalCents,
+      costBobCents: i.costBobCents,
+      costUsdCents: i.costUsdCents,
+    })),
+  }));
+  const purchaseInputs: PurchaseInput[] = purchases.map((p) => ({
+    id: p.id,
+    number: p.number,
+    date: p.date,
+    supplier: p.supplier.name,
+    currency: p.currency,
+    rateE4: parseRate(p.exchangeRate),
+    totalCents: p.totalCents,
+    status: p.status,
+  }));
+  return { sales: saleInputs, purchases: purchaseInputs };
+}
+
+export async function reportData(desde: string, hasta: string) {
+  return buildReport(await reportInputs(dayRange(desde, hasta)));
+}
+
+export async function dashboardData(month: string) {
+  const months = lastMonths(month, 6);
+  const { desde } = monthBounds(months[0]);
+  const { hasta } = monthBounds(month);
+  const monthRange = monthBounds(month);
+
+  const [series, report, inv, recentSales, recentPurchases] = await Promise.all([
+    reportInputs(dayRange(desde, hasta)).then((inputs) => buildReport(inputs)),
+    reportData(monthRange.desde, monthRange.hasta),
+    inventory(),
+    prisma.sale.findMany({ take: 5, orderBy: { createdAt: "desc" }, include: { customer: { select: { name: true } } } }),
+    prisma.purchase.findMany({ take: 5, orderBy: { createdAt: "desc" }, include: { supplier: { select: { name: true } } } }),
+  ]);
+
+  // Más vendidos del mes por margen en Bs
+  const top = new Map<string, { articulo: string; cantidad: number; margenBobCents: number; margenUsdCents: number }>();
+  for (const m of report.margen) {
+    const t = top.get(m.articulo) ?? { articulo: m.articulo, cantidad: 0, margenBobCents: 0, margenUsdCents: 0 };
+    t.cantidad += m.cantidad;
+    t.margenBobCents += m.margenBobCents;
+    t.margenUsdCents += m.margenUsdCents;
+    top.set(m.articulo, t);
+  }
+
+  return {
+    report,
+    series: monthlySeries(
+      months,
+      series.ventas.map((v) => ({ date: v.fecha, bobCents: v.totalBobCents })),
+      series.compras.map((c) => ({ date: c.fecha, bobCents: c.totalBobCents })),
+    ),
+    valuation: inv.valuation,
+    enginesInStock: inv.engines.filter((e) => e.status === "EN_STOCK"),
+    lowStock: inv.parts.filter((p) => p.active && p.stock <= p.minStock),
+    top: [...top.values()].sort((a, b) => b.margenBobCents - a.margenBobCents).slice(0, 5),
+    recent: [
+      ...recentSales.map((s) => ({
+        kind: "VENTA" as const,
+        id: s.id,
+        number: s.number,
+        date: s.date,
+        who: s.customer.name,
+        currency: s.currency,
+        totalCents: s.totalCents,
+        status: s.status,
+      })),
+      ...recentPurchases.map((p) => ({
+        kind: "COMPRA" as const,
+        id: p.id,
+        number: p.number,
+        date: p.date,
+        who: p.supplier.name,
+        currency: p.currency,
+        totalCents: p.totalCents,
+        status: p.status,
+      })),
+    ]
+      .sort((a, b) => b.date.getTime() - a.date.getTime())
+      .slice(0, 6),
+  };
+}

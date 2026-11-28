@@ -2,7 +2,7 @@
 
 Sistema para el emprendimiento de motores de autos y camionetas y sus repuestos: compras y ventas con el tipo de cambio de cada operación, stock automático y reportes descargables (Excel y PDF) en bolivianos y dólares.
 
-**Estado:** fase 1 completa (base y modelo de datos). Sigue la fase 2: compras, ventas y stock.
+**Estado:** fases 1 a 4 completas (MVP): ingreso con roles, compras y ventas con su tipo de cambio, stock y costo promedio automáticos, anulaciones, inventario, panel del mes y reportes de ventas, compras y margen en Excel y PDF (Bs y USD). Queda la fase 5 (crédito y costos de importación), que depende de preguntas abiertas con el dueño.
 
 ## Puesta en marcha
 
@@ -24,11 +24,11 @@ Usuarios de prueba del seed: `admin@motores.test` y `vendedor@motores.test`, con
 
 ## Fases
 
-1. Base y modelo de datos
-2. Compras, ventas y stock
-3. Reportes Excel y PDF (en paralelo con 4)
-4. Panel e inventario
-5. Crédito y costos de importación
+1. Base y modelo de datos ✓
+2. Compras, ventas y stock ✓
+3. Reportes Excel y PDF ✓
+4. Panel e inventario ✓
+5. Crédito y costos de importación (pendiente)
 
 ## Stack
 

@@ -22,11 +22,11 @@ Next.js 16 tiene cambios incompatibles: leer `node_modules/next/dist/docs/` ante
 
 ```bash
 pnpm install        # instala y genera el cliente de Prisma
-pnpm dev            # http://localhost:3000
+pnpm dev            # http://localhost:3000 (en PowerShell con scripts bloqueados: pnpm.cmd dev)
 pnpm build          # prisma generate + next build (necesita DATABASE_URL en .env)
 pnpm lint
 pnpm typecheck      # next typegen + tsc --noEmit
-pnpm test           # Vitest (módulo money)
+pnpm test           # Vitest (dinero, reglas, fechas, reportes, panel)
 pnpm db:migrate     # migraciones contra la rama dev de Neon (DIRECT_URL)
 pnpm db:seed        # datos de ejemplo, idempotente (SEED_PASSWORD)
 pnpm db:studio
@@ -39,6 +39,16 @@ Configuración: copiar `.env.example` a `.env`. Base de datos: proyecto Neon `mo
 - `src/lib/money/`: único módulo de dinero. Montos en centavos (`number` entero), tipo de cambio como entero en diezmilésimas (`rateE4`, 6,9600 → 69600), conversión con `bigint` y redondeo bancario.
 - `prisma/schema.prisma`: modelos; las reglas que Prisma no modela (CHECK) están escritas a mano en la migración inicial.
 - `src/lib/db.ts`, `src/lib/auth.ts`, `src/lib/dal.ts`: Prisma + Neon, Better Auth (sin registro público; roles `ADMIN` y `VENDEDOR`) y la capa que lee la sesión.
+- `src/lib/operations/`: reglas puras (`rules.ts`: costo promedio, armar compra/venta, foto de costo) y servicio con transacciones (`service.ts`: registrar y anular compras y ventas, con `SELECT … FOR UPDATE`).
+- `src/lib/reports/`: `build.ts` arma ventas, compras y margen en Bs y USD (lo usan la pantalla, el panel, el Excel y el PDF); `excel.ts` y `pdf.tsx` generan los archivos.
+- `src/lib/fechas.ts`: fechas en hora de Bolivia (UTC−4 fijo). `src/lib/queries.ts`: lecturas para las pantallas.
+- `src/app/(app)/`: pantallas con sesión. Patrón: cascarón estático + `<Suspense>` con un componente async que llama `requireStaff()` o `requireAdmin()`. Acciones de servidor en `actions.ts` que devuelven `Result` vía `guard()`.
+
+## Roles
+
+- **ADMIN**: todo (compras, anulaciones, costos, márgenes, reportes, usuarios).
+- **VENDEDOR**: panel sin costos, ventas (registrar y ver), inventario sin costos, contactos (crear clientes).
+- No hay registro público: el administrador crea las cuentas en `/usuarios`.
 
 ## Reglas del proyecto
 

@@ -19,9 +19,14 @@ export async function requireUser() {
   return session.user as typeof session.user & { role: Role };
 }
 
-/** Exige uno de los roles indicados; si no, manda al inicio. */
+/** Exige uno de los roles indicados; si no, manda al panel. */
 export async function requireRole(...roles: Role[]) {
   const user = await requireUser();
-  if (!roles.includes(user.role)) redirect("/");
+  if (!roles.includes(user.role)) redirect("/panel");
   return user;
 }
+
+/** Cualquier persona con sesión (administrador o vendedor). */
+export const requireStaff = () => requireRole("ADMIN", "VENDEDOR");
+/** Solo el administrador. */
+export const requireAdmin = () => requireRole("ADMIN");
