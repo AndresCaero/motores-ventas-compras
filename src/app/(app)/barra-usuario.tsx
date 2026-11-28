@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/dal";
 import { ROLE_LABEL } from "@/lib/labels";
@@ -31,11 +32,16 @@ export async function BarraUsuario() {
     <div className="flex items-end justify-between gap-2">
       <Menu items={MENU[role] ?? MENU.VENDEDOR} />
       <div className="flex shrink-0 items-center gap-1 pb-1">
-        <span className="hidden text-right text-sm leading-tight text-tinta-suave md:block">
-          {session.user.name}
-          <br />
-          <span className="text-xs">{ROLE_LABEL[role] ?? role}</span>
-        </span>
+        <Link
+          href="/cuenta"
+          className="inline-flex min-h-10 flex-col justify-center rounded-md px-2 text-right text-sm leading-tight text-tinta-suave no-underline hover:bg-banco"
+        >
+          <span className="hidden md:inline">{session.user.name}</span>
+          <span className="text-xs">
+            <span className="md:hidden">Mi cuenta</span>
+            <span className="hidden md:inline">{ROLE_LABEL[role] ?? role}</span>
+          </span>
+        </Link>
         <BotonSalir />
       </div>
     </div>
