@@ -4,6 +4,8 @@ Sistema para el emprendimiento de motores de autos y camionetas y sus repuestos:
 
 **Estado:** archivado (solo lectura). Fases 1 a 4 completas (MVP): ingreso con roles, compras y ventas con su tipo de cambio, stock y costo promedio automáticos, anulaciones, inventario, panel del mes y reportes de ventas, compras y margen en Excel y PDF (Bs y USD). Queda la fase 5 (crédito y costos de importación), que depende de preguntas abiertas con el dueño.
 
+**En línea:** https://motores-ventas-compras.vercel.app (base de producción en Neon, sin datos de ejemplo). Detalles de despliegue en [`CLAUDE.md`](CLAUDE.md#despliegue-vercel).
+
 ## Puesta en marcha
 
 ```bash
