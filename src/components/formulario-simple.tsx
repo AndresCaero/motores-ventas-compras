@@ -12,28 +12,32 @@ export type CampoSimple = {
   options?: Record<string, string>;
   autoComplete?: string;
   ancho?: "completo";
+  defaultValue?: string;
+  ayuda?: string;
 };
 
-/** Formulario corto que llama a una acción de servidor y se limpia al guardar. */
+/** Formulario corto que llama a una acción de servidor (por defecto se limpia al guardar). */
 export function FormularioSimple({
   titulo,
   campos,
   accion,
   boton,
   exito,
+  limpiar = true,
 }: {
   titulo: string;
   campos: CampoSimple[];
   accion: (prev: Result<unknown> | null, data: FormData) => Promise<Result<unknown>>;
   boton: string;
   exito: string;
+  limpiar?: boolean;
 }) {
   const [state, formAction, pending] = useActionState(accion, null);
   const form = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
-    if (state?.ok) form.current?.reset();
-  }, [state]);
+    if (state?.ok && limpiar) form.current?.reset();
+  }, [state, limpiar]);
 
   return (
     <form ref={form} action={formAction} className="caja space-y-4 p-5">
@@ -46,7 +50,7 @@ export function FormularioSimple({
               {c.required ? "" : " (opcional)"}
             </span>
             {c.options ? (
-              <select name={c.name} className="campo" required={c.required} defaultValue={Object.keys(c.options)[0]}>
+              <select name={c.name} className="campo" required={c.required} defaultValue={c.defaultValue ?? Object.keys(c.options)[0]}>
                 {Object.entries(c.options).map(([k, v]) => (
                   <option key={k} value={k}>
                     {v}
@@ -61,8 +65,10 @@ export function FormularioSimple({
                 autoComplete={c.autoComplete}
                 className="campo"
                 required={c.required}
+                defaultValue={c.defaultValue}
               />
             )}
+            {c.ayuda && <span className="mt-1 block text-xs text-tinta-suave">{c.ayuda}</span>}
           </label>
         ))}
       </div>

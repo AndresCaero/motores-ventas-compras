@@ -330,3 +330,74 @@ export async function dashboardData(month: string) {
       .slice(0, 6),
   };
 }
+
+// ---------------------------------------------------------------------
+//  Cotizaciones y garantías
+// ---------------------------------------------------------------------
+
+export async function listQuotes() {
+  const rows = await prisma.quote.findMany({
+    orderBy: [{ date: "desc" }, { number: "desc" }],
+    take: 200,
+    include: { sale: { select: { id: true, number: true } }, _count: { select: { items: true } } },
+  });
+  return rows.map((q) => ({ ...q, rateE4: parseRate(q.exchangeRate) }));
+}
+
+export async function getQuote(id: string) {
+  const q = await prisma.quote.findUnique({
+    where: { id },
+    include: {
+      customer: true,
+      createdBy: { select: { name: true } },
+      sale: { select: { id: true, number: true } },
+      items: { include: { engine: true, sparePart: true }, orderBy: { id: "asc" } },
+    },
+  });
+  return q ? { ...q, rateE4: parseRate(q.exchangeRate) } : null;
+}
+
+export type QuotePrefillLine =
+  | { kind: "MOTOR"; engineId: string; unitPriceCents: number; warrantyDays: number | null }
+  | { kind: "REPUESTO"; sparePartId: string; quantity: number; unitPriceCents: number; warrantyDays: number | null };
+
+/** Datos para precargar una venta desde una cotización vigente. */
+export async function quoteForSale(id: string) {
+  const q = await prisma.quote.findUnique({ where: { id }, include: { items: { include: { engine: true, sparePart: true } } } });
+  if (!q || q.status !== "VIGENTE") return null;
+  return {
+    id: q.id,
+    number: q.number,
+    customerId: q.customerId,
+    customerName: q.customerName,
+    customerPhone: q.customerPhone,
+    currency: q.currency,
+    rateE4: parseRate(q.exchangeRate),
+    // Solo lo que todavía se puede vender: motores en stock y repuestos con stock.
+    lines: q.items.flatMap<QuotePrefillLine>((i) => {
+      if (i.engineId) {
+        return i.engine?.status === "EN_STOCK"
+          ? [{ kind: "MOTOR" as const, engineId: i.engineId, unitPriceCents: i.unitPriceCents, warrantyDays: i.warrantyDays }]
+          : [];
+      }
+      return i.sparePartId && (i.sparePart?.stock ?? 0) > 0
+        ? [{ kind: "REPUESTO" as const, sparePartId: i.sparePartId, quantity: i.quantity, unitPriceCents: i.unitPriceCents, warrantyDays: i.warrantyDays }]
+        : [];
+    }),
+    skipped: q.items.length,
+  };
+}
+
+/** Artículos vendidos con garantía (ventas vigentes) y sus reclamos. */
+export async function warrantiesData() {
+  return prisma.saleItem.findMany({
+    where: { warrantyDays: { gt: 0 }, sale: { status: "REGISTRADA" } },
+    include: {
+      sale: { select: { id: true, number: true, date: true, customer: { select: { name: true, phone: true } } } },
+      engine: true,
+      sparePart: true,
+      claims: { include: { createdBy: { select: { name: true } } }, orderBy: { date: "desc" } },
+    },
+    orderBy: { sale: { date: "desc" } },
+  });
+}

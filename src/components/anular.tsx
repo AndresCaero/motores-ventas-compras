@@ -11,7 +11,7 @@ export function Anular({
   accion,
 }: {
   id: string;
-  que: "compra" | "venta";
+  que: "compra" | "venta" | "cotización";
   accion: (id: string, motivo: string) => Promise<Result<unknown>>;
 }) {
   const router = useRouter();
@@ -45,8 +45,10 @@ export function Anular({
       <p className="text-sm text-tinta-suave">
         {que === "venta"
           ? "Los motores vuelven a stock y los repuestos vuelven al inventario. Si ya cobró algo, devuélvalo al cliente: los cobros quedan registrados."
-          : "Los repuestos salen del inventario y los motores quedan de baja. Si ya pagó algo, gestione la devolución con el proveedor."}{" "}
-        La {que} queda en el historial como anulada y no cuenta en los reportes.
+          : que === "compra"
+            ? "Los repuestos salen del inventario y los motores quedan de baja. Si ya pagó algo, gestione la devolución con el proveedor."
+            : "No afecta el stock."}{" "}
+        La {que} queda en el historial como anulada{que === "cotización" ? "" : " y no cuenta en los reportes"}.
       </p>
       <label className="block">
         <span className="etiqueta">Motivo de la anulación</span>

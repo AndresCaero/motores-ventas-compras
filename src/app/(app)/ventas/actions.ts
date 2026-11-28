@@ -9,6 +9,7 @@ import {
   PAYMENT,
   cantidad,
   condicion,
+  enteroOpcional,
   fechaOperacion,
   moneda,
   monto,
@@ -22,6 +23,7 @@ const lineaMotor = z.object({
   kind: z.literal("MOTOR"),
   engineId: z.string().min(1, "Elija el motor."),
   precio: monto("El precio del motor"),
+  garantia: enteroOpcional("Garantía (días)", 0, 3650),
 });
 
 const lineaRepuesto = z.object({
@@ -29,6 +31,7 @@ const lineaRepuesto = z.object({
   sparePartId: z.string().min(1, "Elija el repuesto."),
   cantidad,
   precio: monto("El precio del repuesto"),
+  garantia: enteroOpcional("Garantía (días)", 0, 3650),
 });
 
 const ventaSchema = z
@@ -43,6 +46,7 @@ const ventaSchema = z
     formaPago: z.enum(PAYMENT, { error: "Elija la forma de pago." }),
     notas: opcional(500),
     ...condicion,
+    cotizacionId: z.string().optional(),
     lineas: z.array(z.union([lineaMotor, lineaRepuesto])).min(1, "Agregue al menos un motor o un repuesto.").max(100),
   })
   .refine((v) => !!v.customerId || !!v.nuevoCliente, "Elija un cliente o registre uno nuevo.");
@@ -63,10 +67,11 @@ export async function registrarVenta(raw: unknown): Promise<Result<{ id: string;
         terms: d.condicion,
         dueDate: d.vence,
         downPaymentCents: d.anticipo,
+        quoteId: d.cotizacionId || null,
         lines: d.lineas.map((l) =>
           l.kind === "MOTOR"
-            ? { kind: "MOTOR" as const, engineId: l.engineId, unitPriceCents: l.precio }
-            : { kind: "REPUESTO" as const, sparePartId: l.sparePartId, quantity: l.cantidad, unitPriceCents: l.precio },
+            ? { kind: "MOTOR" as const, engineId: l.engineId, unitPriceCents: l.precio, warrantyDays: l.garantia }
+            : { kind: "REPUESTO" as const, sparePartId: l.sparePartId, quantity: l.cantidad, unitPriceCents: l.precio, warrantyDays: l.garantia },
         ),
       },
       user.id,

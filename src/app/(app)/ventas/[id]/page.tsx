@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { Anular } from "@/components/anular";
@@ -9,6 +10,7 @@ import { formatDateBo, todayLaPaz } from "@/lib/fechas";
 import { PAYMENT_LABEL } from "@/lib/labels";
 import { formatRate, parseRate, sumCents, toBothCurrencies } from "@/lib/money/money";
 import { isOverdue, lineMarginBoth } from "@/lib/operations/rules";
+import { warrantyStatus } from "@/lib/operations/postventa";
 import { getSale } from "@/lib/queries";
 import { anularCobro, anularVenta, registrarCobro } from "../actions";
 
@@ -115,6 +117,16 @@ async function Detalle({ params }: { params: PageProps<"/ventas/[id]">["params"]
                       <span className="block text-sm text-tinta-suave">{i.sparePart?.sku}</span>
                     </>
                   )}
+                  {(() => {
+                    const g = warrantyStatus(v.date, i.warrantyDays, todayLaPaz());
+                    if (!g) return null;
+                    const vence = g.vence.split("-").reverse().join("/");
+                    return (
+                      <Link href="/garantias" className={`mt-1 block text-xs font-semibold no-underline ${g.vigente && v.status === "REGISTRADA" ? "text-ok" : "text-tinta-suave"}`}>
+                        Garantía {i.warrantyDays} días · {g.vigente && v.status === "REGISTRADA" ? `vigente hasta el ${vence}` : `hasta el ${vence} (sin vigencia)`}
+                      </Link>
+                    );
+                  })()}
                 </td>
                 <td className="num">{i.quantity}</td>
                 <td className="num">

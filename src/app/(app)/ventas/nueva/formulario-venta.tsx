@@ -14,8 +14,22 @@ import { PAYMENT_LABEL } from "@/lib/labels";
 import { formatMoney } from "@/lib/money/money";
 import { registrarVenta } from "../actions";
 
-type LineaMotor = { key: number; kind: "MOTOR"; engineId: string; precio: string };
-type LineaRepuesto = { key: number; kind: "REPUESTO"; sparePartId: string; cantidad: string; precio: string };
+type LineaMotor = { key: number; kind: "MOTOR"; engineId: string; precio: string; garantia: string };
+type LineaRepuesto = { key: number; kind: "REPUESTO"; sparePartId: string; cantidad: string; precio: string; garantia: string };
+
+/** Datos para precargar la venta desde una cotización. */
+export type InicialVenta = {
+  cotizacionId: string;
+  numero: number;
+  customerId: string | null;
+  prospecto: { nombre: string; telefono: string };
+  moneda: "BOB" | "USD";
+  tc: string;
+  lineas: (
+    | { kind: "MOTOR"; engineId: string; precio: string; garantia: string }
+    | { kind: "REPUESTO"; sparePartId: string; cantidad: string; precio: string; garantia: string }
+  )[];
+};
 type Linea = LineaMotor | LineaRepuesto;
 
 const NUEVO = "__nuevo__";
@@ -27,21 +41,30 @@ export function FormularioVenta({
   repuestos,
   hoy,
   tcSugerido,
+  garantiaSugerida,
+  inicial,
 }: {
   clientes: { id: string; name: string; ciNit: string | null }[];
   motores: { id: string; serialNumber: string; code: string; brand: string; model: string; year: number | null }[];
   repuestos: { id: string; sku: string; name: string; stock: number }[];
   hoy: string;
   tcSugerido: string;
+  garantiaSugerida: number;
+  inicial?: InicialVenta | null;
 }) {
   const router = useRouter();
-  const [cliente, setCliente] = useState("");
-  const [nuevoCliente, setNuevoCliente] = useState({ name: "", ciNit: "", phone: "", city: "" });
-  const [cabecera, setCabecera] = useState<Cabecera>({ fecha: hoy, moneda: "USD", tc: tcSugerido });
+  const [cliente, setCliente] = useState(inicial ? (inicial.customerId ?? NUEVO) : "");
+  const [nuevoCliente, setNuevoCliente] = useState({
+    name: inicial && !inicial.customerId ? inicial.prospecto.nombre : "",
+    ciNit: "",
+    phone: inicial && !inicial.customerId ? inicial.prospecto.telefono : "",
+    city: "",
+  });
+  const [cabecera, setCabecera] = useState<Cabecera>({ fecha: hoy, moneda: inicial?.moneda ?? "USD", tc: inicial?.tc ?? tcSugerido });
   const [formaPago, setFormaPago] = useState("EFECTIVO");
   const [condicion, setCondicion] = useState<Condicion>({ condicion: "CONTADO", vence: "", anticipo: "" });
   const [notas, setNotas] = useState("");
-  const [lineas, setLineas] = useState<Linea[]>([]);
+  const [lineas, setLineas] = useState<Linea[]>(() => (inicial?.lineas ?? []).map((l) => ({ ...l, key: nextKey++ }) as Linea));
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -65,13 +88,14 @@ export function FormularioVenta({
       tc: cabecera.tc,
       formaPago,
       notas,
+      cotizacionId: inicial?.cotizacionId,
       condicion: condicion.condicion,
       vence: condicion.condicion === "CREDITO" ? condicion.vence : "",
       anticipo: condicion.condicion === "CREDITO" ? condicion.anticipo : "",
       lineas: lineas.map((l) =>
         l.kind === "MOTOR"
-          ? { kind: l.kind, engineId: l.engineId, precio: l.precio }
-          : { kind: l.kind, sparePartId: l.sparePartId, cantidad: l.cantidad, precio: l.precio },
+          ? { kind: l.kind, engineId: l.engineId, precio: l.precio, garantia: l.garantia }
+          : { kind: l.kind, sparePartId: l.sparePartId, cantidad: l.cantidad, precio: l.precio, garantia: l.garantia },
       ),
     };
     startTransition(async () => {
@@ -85,6 +109,11 @@ export function FormularioVenta({
 
   return (
     <form onSubmit={onSubmit} className="space-y-6" noValidate>
+      {inicial && (
+        <p role="status" className="rounded-md bg-aceite-claro px-3 py-2 text-sm text-aceite-oscuro">
+          Venta desde la cotización P-{inicial.numero}: revise precios, tipo de cambio de hoy y condición de pago antes de registrar.
+        </p>
+      )}
       <section className="caja space-y-4 p-5" aria-labelledby="datos-venta">
         <h2 id="datos-venta" className="font-semibold">
           Datos de la venta
@@ -162,7 +191,7 @@ export function FormularioVenta({
               </button>
             </div>
             {l.kind === "MOTOR" ? (
-              <div className="grid gap-4 sm:grid-cols-[2fr_1fr]">
+              <div className="grid gap-4 sm:grid-cols-[2fr_1fr_0.8fr]">
                 <label className="block">
                   <span className="etiqueta">Motor en stock</span>
                   <select className="campo" value={l.engineId} onChange={(e) => update(l.key, { engineId: e.target.value })} required>
@@ -181,6 +210,10 @@ export function FormularioVenta({
                 <label className="block">
                   <span className="etiqueta">Precio ({simbolo})</span>
                   <input className="campo cifra" inputMode="decimal" value={l.precio} onChange={(e) => update(l.key, { precio: e.target.value })} required />
+                </label>
+                <label className="block">
+                  <span className="etiqueta">Garantía (días)</span>
+                  <input className="campo cifra" inputMode="numeric" value={l.garantia} onChange={(e) => update(l.key, { garantia: e.target.value })} />
                 </label>
               </div>
             ) : (
@@ -217,7 +250,7 @@ export function FormularioVenta({
             type="button"
             className="boton boton-linea"
             disabled={motoresUsados.size >= motores.length}
-            onClick={() => setLineas((ls) => [...ls, { key: nextKey++, kind: "MOTOR", engineId: "", precio: "" }])}
+            onClick={() => setLineas((ls) => [...ls, { key: nextKey++, kind: "MOTOR", engineId: "", precio: "", garantia: String(garantiaSugerida || "") }])}
           >
             + Motor
           </button>
@@ -225,7 +258,7 @@ export function FormularioVenta({
             type="button"
             className="boton boton-linea"
             disabled={repuestos.length === 0}
-            onClick={() => setLineas((ls) => [...ls, { key: nextKey++, kind: "REPUESTO", sparePartId: "", cantidad: "1", precio: "" }])}
+            onClick={() => setLineas((ls) => [...ls, { key: nextKey++, kind: "REPUESTO", sparePartId: "", cantidad: "1", precio: "", garantia: "" }])}
           >
             + Repuesto
           </button>

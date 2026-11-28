@@ -93,6 +93,8 @@ export type RegisterSaleInput = TermsInput & {
   paymentMethod: PaymentMethod;
   notes?: string | null;
   lines: SaleLineInput[];
+  /** Cotización que se convierte en esta venta (queda CONVERTIDA). */
+  quoteId?: string | null;
 };
 
 export type PaymentInput = {
@@ -434,6 +436,7 @@ export async function registerSale(input: RegisterSaleInput, userId: string) {
             subtotalCents: l.subtotalCents,
             costBobCents: l.costBobCents,
             costUsdCents: l.costUsdCents,
+            warrantyDays: l.warrantyDays && l.warrantyDays > 0 ? l.warrantyDays : null,
           })),
         },
         payments: pay
@@ -466,6 +469,14 @@ export async function registerSale(input: RegisterSaleInput, userId: string) {
         });
         if (count === 0) throw new OperationError("El stock de un repuesto cambió mientras registraba la venta.");
       }
+    }
+
+    if (input.quoteId) {
+      const { count } = await tx.quote.updateMany({
+        where: { id: input.quoteId, status: "VIGENTE" },
+        data: { status: "CONVERTIDA", saleId: sale.id },
+      });
+      if (count === 0) throw new OperationError("La cotización ya no está vigente (se convirtió o se anuló).");
     }
     return sale;
   }, TX_OPTIONS);

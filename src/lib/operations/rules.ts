@@ -222,8 +222,8 @@ export type PartForSale = {
 };
 
 export type SaleLineInput =
-  | { kind: "MOTOR"; engineId: string; unitPriceCents: number }
-  | { kind: "REPUESTO"; sparePartId: string; quantity: number; unitPriceCents: number };
+  | { kind: "MOTOR"; engineId: string; unitPriceCents: number; warrantyDays?: number | null }
+  | { kind: "REPUESTO"; sparePartId: string; quantity: number; unitPriceCents: number; warrantyDays?: number | null };
 
 export type BuiltSaleLine = SaleLineInput & {
   quantity: number;

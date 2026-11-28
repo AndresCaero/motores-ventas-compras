@@ -73,6 +73,19 @@ enum PaymentTerms {
   CREDITO
 }
 
+/// Estado de un reclamo de garantía.
+enum ClaimStatus {
+  ABIERTO
+  RESUELTO
+}
+
+/// Estado de una cotización.
+enum QuoteStatus {
+  VIGENTE
+  CONVERTIDA
+  ANULADA
+}
+
 /// Tipo de costo adicional de una compra.
 enum ExtraCostType {
   FLETE
@@ -104,6 +117,8 @@ model User {
   annulledSales     Sale[]            @relation("SaleAnnulledBy")
   salePayments      SalePayment[]
   purchasePayments  PurchasePayment[]
+  quotes            Quote[]
+  warrantyClaims    WarrantyClaim[]
 
   @@map("user")
 }
@@ -189,7 +204,8 @@ model Customer {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  sales Sale[]
+  sales  Sale[]
+  quotes Quote[]
 
   @@index([name])
 }
@@ -217,6 +233,7 @@ model Engine {
 
   purchaseItem PurchaseItem? // la compra con la que entró (costo)
   saleItems    SaleItem[] // más de una solo si una venta se anuló
+  quoteItems   QuoteItem[]
 
   @@index([status])
   @@index([brand, model])
@@ -242,6 +259,7 @@ model SparePart {
 
   purchaseItems PurchaseItem[]
   saleItems     SaleItem[]
+  quoteItems    QuoteItem[]
 
   @@index([name])
 }
@@ -325,6 +343,7 @@ model Sale {
 
   items    SaleItem[]
   payments SalePayment[]
+  quote    Quote? // cotización de la que salió, si la hubo
 
   @@index([date])
   @@index([customerId])
@@ -332,20 +351,23 @@ model Sale {
 
 /// Línea de venta: un motor (cantidad 1) o un repuesto, nunca los dos.
 model SaleItem {
-  id             String     @id @default(cuid())
+  id             String          @id @default(cuid())
   saleId         String
-  sale           Sale       @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  sale           Sale            @relation(fields: [saleId], references: [id], onDelete: Cascade)
   engineId       String?
-  engine         Engine?    @relation(fields: [engineId], references: [id])
+  engine         Engine?         @relation(fields: [engineId], references: [id])
   sparePartId    String?
-  sparePart      SparePart? @relation(fields: [sparePartId], references: [id])
+  sparePart      SparePart?      @relation(fields: [sparePartId], references: [id])
   quantity       Int
   unitPriceCents Int // en la moneda de la venta
   subtotalCents  Int
   // Foto del costo de la línea al momento de vender, en cada moneda: el margen
   // histórico no cambia aunque después cambie el costo promedio.
-  costBobCents   Int        @default(0)
-  costUsdCents   Int        @default(0)
+  costBobCents   Int             @default(0)
+  costUsdCents   Int             @default(0)
+  // Garantía en días desde la fecha de la venta (null = sin garantía).
+  warrantyDays   Int?
+  claims         WarrantyClaim[]
 
   @@index([saleId])
   @@index([engineId])
@@ -414,4 +436,85 @@ model PurchasePayment {
 
   @@index([purchaseId])
   @@index([date])
+}
+
+// ---------------------------------------------------------------------
+//  Garantía, cotizaciones y datos del negocio (fase 6)
+// ---------------------------------------------------------------------
+
+/// Reclamo de garantía sobre una línea de venta (normalmente un motor).
+model WarrantyClaim {
+  id          String      @id @default(cuid())
+  saleItemId  String
+  saleItem    SaleItem    @relation(fields: [saleItemId], references: [id], onDelete: Cascade)
+  date        DateTime
+  description String
+  status      ClaimStatus @default(ABIERTO)
+  resolution  String?
+  resolvedAt  DateTime?
+  createdById String
+  createdBy   User        @relation(fields: [createdById], references: [id])
+  createdAt   DateTime    @default(now())
+
+  @@index([saleItemId])
+  @@index([status])
+}
+
+/// Cotización (proforma). No mueve stock; se convierte en venta.
+model Quote {
+  id            String      @id @default(cuid())
+  number        Int         @unique @default(autoincrement())
+  date          DateTime
+  validUntil    DateTime
+  customerId    String?
+  customer      Customer?   @relation(fields: [customerId], references: [id])
+  customerName  String // cliente registrado o prospecto
+  customerPhone String?
+  currency      Currency
+  exchangeRate  Decimal     @db.Decimal(10, 4)
+  totalCents    Int
+  notes         String?
+  status        QuoteStatus @default(VIGENTE)
+  saleId        String?     @unique
+  sale          Sale?       @relation(fields: [saleId], references: [id])
+  createdById   String
+  createdBy     User        @relation(fields: [createdById], references: [id])
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  items QuoteItem[]
+
+  @@index([date])
+  @@index([status])
+}
+
+model QuoteItem {
+  id             String     @id @default(cuid())
+  quoteId        String
+  quote          Quote      @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  engineId       String?
+  engine         Engine?    @relation(fields: [engineId], references: [id])
+  sparePartId    String?
+  sparePart      SparePart? @relation(fields: [sparePartId], references: [id])
+  description    String
+  quantity       Int
+  unitPriceCents Int
+  subtotalCents  Int
+  warrantyDays   Int?
+
+  @@index([quoteId])
+}
+
+/// Datos del negocio para cotizaciones y valores por defecto (una sola fila, id = 1).
+model BusinessSettings {
+  id                  Int      @id @default(1)
+  name                String   @default("Motores · Ventas y compras")
+  nit                 String?
+  phone               String?
+  address             String?
+  city                String?
+  quoteValidityDays   Int      @default(7)
+  defaultWarrantyDays Int      @default(90)
+  quoteFooter         String?
+  updatedAt           DateTime @updatedAt
 }

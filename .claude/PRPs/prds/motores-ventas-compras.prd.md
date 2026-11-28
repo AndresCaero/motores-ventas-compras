@@ -35,10 +35,10 @@ Sabremos que acertamos cuando el reporte mensual salga en menos de 1 minuto y cu
 
 ## Preguntas abiertas
 
-- [ ] ¿Cuántas personas registran operaciones (solo el dueño o también vendedores)?
-- [ ] ¿Las compras incluyen gastos de importación (flete, aduana, transporte) que deben sumarse al costo del motor?
-- [ ] ¿Se venden motores a crédito o con pagos parciales?
-- [ ] ¿Se emite garantía por motor? ¿Cuánto dura?
+- [x] ¿Cuántas personas registran operaciones? → El dueño (admin) y vendedores; roles ADMIN y VENDEDOR.
+- [x] ¿Las compras incluyen gastos de importación? → Sí; se prorratean por valor al registrar la compra (confirmado por el dueño, 2026-11-28; ADR-0003).
+- [x] ¿Se venden motores a crédito o con pagos parciales? → Sí; pagos en cualquier moneda con su TC (ADR-0003).
+- [x] ¿Se emite garantía por motor? → Sí, por días, definida en cada venta (dueño, 2026-11-28). Fase 6.
 - [ ] ¿Qué datos técnicos identifican un motor (código de motor, número de serie, cilindrada, combustible, año, vehículo compatible)?
 
 ---
@@ -72,8 +72,8 @@ Clientes finales (no entran al sistema en el MVP) y contadores externos (reciben
 | Must | Reportes de ventas, compras y margen por rango de fechas, en Excel y PDF, con columnas en Bs y USD | Pedido explícito del dueño |
 | Should | Costos adicionales de compra (flete, aduana) prorrateados al costo | Margen real de motores importados |
 | Should | Cuentas por cobrar y por pagar con pagos parciales | Ventas y compras a crédito |
-| Could | Garantía por número de motor | Postventa |
-| Could | Cotización en PDF para enviar por WhatsApp | Ventas más rápidas |
+| Could → Must | Garantía por número de motor | Postventa (confirmado por el dueño) |
+| Could → Must | Cotización en PDF para enviar por WhatsApp | Ventas más rápidas (pedido por el dueño) |
 | Won't | Facturación electrónica SIN | Requisitos fiscales aparte |
 
 ### Alcance del MVP
@@ -114,6 +114,7 @@ Registrar una compra (proveedor, motores o repuestos, moneda, tipo de cambio) �
 | 3 | Reportes Excel y PDF | Ventas, compras y margen por rango en Bs y USD | complete | con 4 | 2 | [fase-3](../plans/fase-3-reportes.plan.md) |
 | 4 | Panel e inventario | Resumen del mes, stock actual, motores en stock con su costo | complete | con 3 | 2 | [fase-4](../plans/fase-4-panel-e-inventario.plan.md) |
 | 5 | Crédito y costos extra | Pagos parciales, cuentas por cobrar y pagar, costos de importación | complete | - | 3, 4 | [fase-5](../plans/fase-5-credito-y-costos-extra.plan.md) |
+| 6 | Garantía y cotizaciones | Garantía por motor con reclamos, cotización en PDF para WhatsApp, datos del negocio | complete | - | 2 | [fase-6](../plans/fase-6-garantia-y-cotizaciones.plan.md) |
 
 ### Detalle de fases
 
@@ -141,6 +142,11 @@ Registrar una compra (proveedor, motores o repuestos, moneda, tipo de cambio) �
 - **Objetivo**: cubrir ventas a plazos y compras importadas.
 - **Alcance**: pagos parciales, saldos, prorrateo de costos.
 - **Señal de éxito**: el saldo por cobrar de cada cliente coincide con sus pagos.
+
+**Fase 6: Garantía y cotizaciones**
+- **Objetivo**: postventa y ventas más rápidas.
+- **Alcance**: garantía en días por motor vendido, reclamos y su resolución; cotizaciones en PDF (con datos del negocio) que se convierten en venta.
+- **Señal de éxito**: el dueño manda una cotización por WhatsApp y, al venderla, la garantía del motor queda registrada con su vencimiento.
 
 ### Notas de paralelismo
 

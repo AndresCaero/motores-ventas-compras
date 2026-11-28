@@ -51,6 +51,7 @@ Configuración: copiar `.env.example` a `.env`. Base de datos: proyecto Neon `mo
 - `src/lib/reports/`: `build.ts` arma ventas, compras y margen en Bs y USD (lo usan la pantalla, el panel, el Excel y el PDF); `excel.ts` y `pdf.tsx` generan los archivos.
 - `src/lib/fechas.ts`: fechas en hora de Bolivia (UTC−4 fijo). `src/lib/queries.ts`: lecturas para las pantallas.
 - Crédito y costos de importación (ADR-0003): `SalePayment`/`PurchasePayment` (cada pago con su moneda y TC; `appliedCents` en la moneda de la operación), `PurchaseExtraCost` prorrateado por subtotal (`prorate`, resto mayor) a `PurchaseItem.extraBobCents/extraUsdCents`. Saldos en `src/lib/reports/balances.ts`; página `/cuentas`. Una operación de contado crea su pago automáticamente.
+- Garantía y cotizaciones (fase 6): `SaleItem.warrantyDays`, `WarrantyClaim`, `Quote`/`QuoteItem` (no mueven stock; al vender quedan CONVERTIDA), `BusinessSettings` (datos del negocio para el PDF; página `/ajustes`). Reglas puras en `src/lib/operations/postventa.ts`; servicio en `postventa-service.ts`; PDF en `src/lib/quotes/pdf.tsx`.
 - `src/app/(app)/`: pantallas con sesión. Patrón: cascarón estático + `<Suspense>` con un componente async que llama `requireStaff()` o `requireAdmin()`. Acciones de servidor en `actions.ts` que devuelven `Result` vía `guard()`.
 
 ## Roles
