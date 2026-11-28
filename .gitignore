@@ -1,0 +1,29 @@
+# dependencias
+/node_modules
+/.pnp
+.pnp.*
+
+# next.js
+/.next/
+/out/
+/build
+next-env.d.ts
+
+# prisma
+/src/generated
+
+# entorno (nunca subir secretos)
+.env
+.env*.local
+!.env.example
+
+# vercel
+.vercel
+
+# varios
+.DS_Store
+*.pem
+npm-debug.log*
+pnpm-debug.log*
+*.tsbuildinfo
+coverage/
