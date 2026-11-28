@@ -36,3 +36,7 @@ Usuarios de prueba del seed: `admin@motores.test` y `vendedor@motores.test`, con
 ## Stack
 
 Next.js 16 · Prisma 7 + Neon · Better Auth · Tailwind CSS 4 · Vercel. Ver [ADR-0001](docs/adr/0001-stack-base.md).
+
+## Licencia
+
+MIT. Ver [`LICENSE`](LICENSE). El código es libre de usar y adaptar; los datos del negocio no están en este repositorio.
