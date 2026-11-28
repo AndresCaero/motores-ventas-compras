@@ -2,6 +2,7 @@ import "server-only";
 import { Document, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
 import { formatDateBo } from "@/lib/fechas";
 import { formatMoney, formatRate } from "@/lib/money/money";
+import type { Balances } from "./balances";
 import type { Report } from "./build";
 
 const TINTA = "#1d232b";
@@ -67,7 +68,17 @@ function Tabla({ cols, rows, total }: { cols: Col[]; rows: string[][]; total?: s
 const bs = (c: number) => formatMoney(c, "BOB");
 const us = (c: number) => formatMoney(c, "USD");
 
-function ReportePdf({ report, periodo, generado }: { report: Report; periodo: string; generado: string }) {
+function ReportePdf({
+  report,
+  periodo,
+  generado,
+  saldos,
+}: {
+  report: Report;
+  periodo: string;
+  generado: string;
+  saldos?: { porCobrar: Balances; porPagar: Balances };
+}) {
   const t = report.totales;
   return (
     <Document title={`Reporte ${periodo}`} author="Motores · Ventas y compras" language="es-BO">
@@ -83,7 +94,7 @@ function ReportePdf({ report, periodo, generado }: { report: Report; periodo: st
             { k: `Ventas (${t.cantidadVentas})`, v: t.ventas },
             { k: "Costo de lo vendido", v: t.costoVendido },
             { k: "Margen", v: t.margen },
-            { k: `Compras (${t.cantidadCompras})`, v: t.compras },
+            { k: `Compras con extras (${t.cantidadCompras})`, v: t.compras },
           ].map((d, i) => (
             <View key={d.k} style={[s.celdaResumen, i === 3 ? { borderRightWidth: 0 } : {}]}>
               <Text style={s.rotulo}>{d.k}</Text>
@@ -132,13 +143,15 @@ function ReportePdf({ report, periodo, generado }: { report: Report; periodo: st
         ) : (
           <Tabla
             cols={[
-              { h: "N.º", w: 7 },
-              { h: "Fecha", w: 10 },
-              { h: "Proveedor", w: 33 },
-              { h: "Total", w: 14, num: true },
-              { h: "TC", w: 8, num: true },
-              { h: "Total Bs", w: 14, num: true },
-              { h: "Total $us", w: 14, num: true },
+              { h: "N.º", w: 6 },
+              { h: "Fecha", w: 9 },
+              { h: "Proveedor", w: 22 },
+              { h: "Mercadería", w: 11, num: true },
+              { h: "TC", w: 6, num: true },
+              { h: "Merc. Bs", w: 10, num: true },
+              { h: "Extras Bs", w: 9, num: true },
+              { h: "Costo total Bs", w: 13, num: true },
+              { h: "Costo total $us", w: 14, num: true },
             ]}
             rows={report.compras.map((c) => [
               `C-${c.numero}`,
@@ -147,9 +160,21 @@ function ReportePdf({ report, periodo, generado }: { report: Report; periodo: st
               formatMoney(c.totalCents, c.moneda),
               formatRate(c.tcE4),
               bs(c.totalBobCents),
-              us(c.totalUsdCents),
+              bs(c.extrasBobCents),
+              bs(c.costoTotalBobCents),
+              us(c.costoTotalUsdCents),
             ])}
-            total={["Total", "", "", "", "", bs(t.compras.bobCents), us(t.compras.usdCents)]}
+            total={[
+              "Total",
+              "",
+              "",
+              "",
+              "",
+              bs(t.compras.bobCents - t.costosExtra.bobCents),
+              bs(t.costosExtra.bobCents),
+              bs(t.compras.bobCents),
+              us(t.compras.usdCents),
+            ]}
           />
         )}
 
@@ -185,10 +210,56 @@ function ReportePdf({ report, periodo, generado }: { report: Report; periodo: st
           />
         )}
 
+        {saldos && (
+          <>
+            <Text style={s.h2} break>
+              Saldos pendientes al {generado}
+            </Text>
+            <Text style={s.sub}>No dependen del período: es lo que se debe hoy, en la moneda de cada operación y en Bs y $us con su TC.</Text>
+            {[
+              { titulo: "Por cobrar a clientes", prefijo: "V", b: saldos.porCobrar },
+              { titulo: "Por pagar a proveedores", prefijo: "C", b: saldos.porPagar },
+            ].map(({ titulo, prefijo, b }) => (
+              <View key={titulo}>
+                <Text style={[s.h2, { fontSize: 10, marginTop: 10 }]}>
+                  {titulo}: {bs(b.total.bobCents)} · {us(b.total.usdCents)}
+                </Text>
+                {b.filas.length === 0 ? (
+                  <Text style={s.sub}>Nada pendiente.</Text>
+                ) : (
+                  <Tabla
+                    cols={[
+                      { h: "N.º", w: 7 },
+                      { h: "Fecha", w: 9 },
+                      { h: "Nombre", w: 24 },
+                      { h: "Vence", w: 10 },
+                      { h: "Total", w: 12, num: true },
+                      { h: "Saldo", w: 12, num: true },
+                      { h: "Saldo Bs", w: 13, num: true },
+                      { h: "Saldo $us", w: 13, num: true },
+                    ]}
+                    rows={b.filas.map((f) => [
+                      `${prefijo}-${f.numero}`,
+                      formatDateBo(f.fecha),
+                      f.nombre,
+                      f.vence ? `${formatDateBo(f.vence)}${f.vencida ? " (vencida)" : ""}` : "—",
+                      formatMoney(f.totalCents, f.moneda),
+                      formatMoney(f.saldoCents, f.moneda),
+                      bs(f.saldoBobCents),
+                      us(f.saldoUsdCents),
+                    ])}
+                  />
+                )}
+              </View>
+            ))}
+          </>
+        )}
+
         <Text style={s.nota}>
           El costo de cada artículo es el que quedó guardado al venderlo: el de la compra del motor (con el tipo de cambio de esa
-          compra) o el costo promedio del repuesto. Si el tipo de cambio cambió entre la compra y la venta, el margen en Bs y en $us
-          no es proporcional: esa diferencia es la diferencia cambiaria. Las operaciones anuladas no se incluyen.
+          compra y su parte de flete, aduana y otros costos) o el costo promedio del repuesto. Si el tipo de cambio cambió entre la
+          compra y la venta, el margen en Bs y en $us no es proporcional: esa diferencia es la diferencia cambiaria. Las operaciones
+          anuladas no se incluyen.
         </Text>
 
         <View style={s.pie} fixed>
@@ -200,7 +271,12 @@ function ReportePdf({ report, periodo, generado }: { report: Report; periodo: st
   );
 }
 
-export async function reportToPdf(report: Report, desde: string, hasta: string): Promise<Buffer> {
+export async function reportToPdf(
+  report: Report,
+  desde: string,
+  hasta: string,
+  saldos?: { porCobrar: Balances; porPagar: Balances },
+): Promise<Buffer> {
   const periodo = `${formatDateBo(new Date(`${desde}T12:00:00-04:00`))} al ${formatDateBo(new Date(`${hasta}T12:00:00-04:00`))}`;
-  return renderToBuffer(<ReportePdf report={report} periodo={periodo} generado={formatDateBo(new Date())} />);
+  return renderToBuffer(<ReportePdf report={report} periodo={periodo} generado={formatDateBo(new Date())} saldos={saldos} />);
 }

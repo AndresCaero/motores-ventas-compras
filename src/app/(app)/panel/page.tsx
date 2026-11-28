@@ -73,6 +73,24 @@ async function Panel({ searchParams }: { searchParams: PageProps<"/panel">["sear
         )}
       </dl>
 
+      <Link href="/cuentas" className={`caja grid gap-px overflow-hidden bg-filete no-underline hover:border-aceite ${esAdmin ? "sm:grid-cols-2" : ""}`}>
+        <div className="bg-carton px-5 py-4">
+          <p className="text-sm font-semibold text-tinta-suave">
+            Por cobrar ({d.porCobrar.cantidad})
+            {d.porCobrarVencidas > 0 && <span className="text-alerta"> · {d.porCobrarVencidas} vencida{d.porCobrarVencidas === 1 ? "" : "s"}</span>}
+          </p>
+          <p className={`cifra mt-1 text-xl font-semibold ${d.porCobrar.bobCents > 0 ? "text-alerta" : ""}`}>{formatMoney(d.porCobrar.bobCents, "BOB")}</p>
+          <p className="cifra text-sm text-tinta-suave">{formatMoney(d.porCobrar.usdCents, "USD")}</p>
+        </div>
+        {esAdmin && (
+          <div className="bg-carton px-5 py-4">
+            <p className="text-sm font-semibold text-tinta-suave">Por pagar a proveedores ({d.porPagar.cantidad})</p>
+            <p className="cifra mt-1 text-xl font-semibold">{formatMoney(d.porPagar.bobCents, "BOB")}</p>
+            <p className="cifra text-sm text-tinta-suave">{formatMoney(d.porPagar.usdCents, "USD")}</p>
+          </div>
+        )}
+      </Link>
+
       <section aria-labelledby="serie" className="caja p-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="serie" className="font-semibold">

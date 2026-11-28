@@ -104,6 +104,22 @@ describe("reporte de ventas, compras y margen", () => {
     expect(r.totales.cantidadCompras).toBe(2);
   });
 
+  it("las compras suman sus costos extra (flete, aduana) en ambas monedas", () => {
+    const conExtras = buildReport({
+      sales: [],
+      purchases: [{ ...compras[0], extrasBobCents: 140000, extrasUsdCents: 20057 }],
+    });
+    expect(conExtras.compras[0]).toMatchObject({
+      totalBobCents: 7864800,
+      extrasBobCents: 140000,
+      extrasUsdCents: 20057,
+      costoTotalBobCents: 7864800 + 140000,
+      costoTotalUsdCents: 1130000 + 20057,
+    });
+    expect(conExtras.totales.costosExtra).toEqual({ bobCents: 140000, usdCents: 20057 });
+    expect(conExtras.totales.compras).toEqual({ bobCents: 7864800 + 140000, usdCents: 1130000 + 20057 });
+  });
+
   it("un período vacío da ceros", () => {
     const vacio = buildReport({ sales: [], purchases: [] });
     expect(vacio.totales.ventas).toEqual({ bobCents: 0, usdCents: 0 });

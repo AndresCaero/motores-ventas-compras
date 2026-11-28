@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import { monthlySeries, stockValuation } from "./dashboard";
 
 describe("stock valorizado a costo", () => {
-  it("suma motores en stock al costo de su compra y repuestos por su promedio", () => {
+  it("suma motores en stock a su costo (compra + extras) y repuestos por su promedio", () => {
     const v = stockValuation(
       [
-        { cost: { cents: 290000, currency: "USD", rateE4: 69600 } }, // Bs 20.184
-        { cost: { cents: 360000, currency: "USD", rateE4: 69600 } }, // Bs 25.056
-        { cost: null }, // sin compra: no suma
+        { costBoth: { bobCents: 2018400, usdCents: 290000 } },
+        { costBoth: { bobCents: 2505600, usdCents: 360000 } },
+        { costBoth: null }, // sin compra: no suma
       ],
       [
         { stock: 3, avgCostBobCents: 85000, avgCostUsdCents: 12057 },

@@ -10,6 +10,7 @@ const MENU: Record<string, MenuItem[]> = {
     { href: "/panel", label: "Panel" },
     { href: "/ventas", label: "Ventas" },
     { href: "/compras", label: "Compras" },
+    { href: "/cuentas", label: "Cuentas" },
     { href: "/inventario", label: "Inventario" },
     { href: "/contactos", label: "Contactos" },
     { href: "/reportes", label: "Reportes" },
@@ -18,6 +19,7 @@ const MENU: Record<string, MenuItem[]> = {
   VENDEDOR: [
     { href: "/panel", label: "Panel" },
     { href: "/ventas", label: "Ventas" },
+    { href: "/cuentas", label: "Cuentas" },
     { href: "/inventario", label: "Inventario" },
     { href: "/contactos", label: "Contactos" },
   ],

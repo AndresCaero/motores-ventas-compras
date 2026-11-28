@@ -17,7 +17,7 @@ import { prisma } from "../src/lib/db";
 import { operationDate } from "../src/lib/fechas";
 import { formatMoney, parseAmountToCents, parseRate, validateExchangeRate } from "../src/lib/money/money";
 import { lineMarginBoth } from "../src/lib/operations/rules";
-import { registerPurchase, registerSale } from "../src/lib/operations/service";
+import { registerPayment, registerPurchase, registerSale } from "../src/lib/operations/service";
 import type { Role } from "../src/generated/prisma/enums";
 
 function seedPassword(): string {
@@ -215,6 +215,83 @@ async function seedOperations(adminId: string, vendedorId: string) {
 }
 
 // ---------------------------------------------------------------------
+//  Fase 5: compra importada con costos extra y venta a crédito
+// ---------------------------------------------------------------------
+
+async function seedCreditoYCostos(adminId: string, vendedorId: string) {
+  if ((await prisma.purchaseExtraCost.count()) > 0) {
+    console.log("Ya hay compras con costos extra: no se crean los ejemplos de crédito.");
+    return;
+  }
+  const supplier = await prisma.supplier.findUniqueOrThrow({ where: { nit: "SEED-PROV-001" } });
+  const customer = await prisma.customer.findUniqueOrThrow({ where: { ciNit: "SEED-CLI-001" } });
+  const filtro = await prisma.sparePart.findUniqueOrThrow({ where: { sku: "FIL-90915" } });
+
+  // Compra a crédito: motor 1HZ y filtros, con flete en Bs y aduana en $us (cada uno con su TC).
+  await registerPurchase(
+    {
+      supplierId: supplier.id,
+      date: operationDate("2026-11-15"),
+      currency: "USD",
+      rateE4: rate("6.97"),
+      notes: "Importación con flete y aduana",
+      terms: "CREDITO",
+      dueDate: new Date("2026-12-15T12:00:00-04:00"),
+      downPaymentCents: cents("2000"),
+      paymentMethod: "TRANSFERENCIA",
+      extras: [
+        { type: "FLETE", description: "Iquique – Santa Cruz", currency: "BOB", rateE4: rate("6.97"), amountCents: cents("1200") },
+        { type: "ADUANA", description: "Despacho aduanero", currency: "USD", rateE4: rate("6.97"), amountCents: cents("350") },
+      ],
+      lines: [
+        {
+          kind: "MOTOR",
+          unitCostCents: cents("3900"),
+          engine: {
+            serialNumber: "1HZ-0456789",
+            code: "1HZ",
+            brand: "Toyota",
+            model: "1HZ 4.2",
+            displacementCc: 4164,
+            fuel: "DIESEL",
+            year: 1998,
+            compatibleVehicles: "Toyota Land Cruiser 70/80/100",
+            condition: "USADO",
+          },
+        },
+        { kind: "REPUESTO", quantity: 10, unitCostCents: cents("7.20"), sparePartId: filtro.id },
+      ],
+    },
+    adminId,
+  );
+
+  // Venta a crédito del motor 2TR con anticipo; vencida para ver la alerta.
+  const motor = await prisma.engine.findUniqueOrThrow({ where: { serialNumber: "2TR-9033441" } });
+  const venta = await registerSale(
+    {
+      customerId: customer.id,
+      date: operationDate("2026-11-22"),
+      currency: "USD",
+      rateE4: rate("7.05"),
+      paymentMethod: "EFECTIVO",
+      terms: "CREDITO",
+      dueDate: new Date("2026-11-27T12:00:00-04:00"),
+      downPaymentCents: cents("1500"),
+      lines: [{ kind: "MOTOR", engineId: motor.id, unitPriceCents: cents("5400") }],
+    },
+    vendedorId,
+  );
+
+  // Un pago parcial en bolivianos: Bs 7.050 a 7,05 = $us 1.000 aplicados al saldo.
+  await registerPayment(
+    "VENTA",
+    venta.id,
+    { date: operationDate("2026-11-25"), currency: "BOB", rateE4: rate("7.05"), amountCents: cents("7050"), method: "QR" },
+    vendedorId,
+  );
+}
+
+// ---------------------------------------------------------------------
 //  Resumen
 // ---------------------------------------------------------------------
 
@@ -265,6 +342,7 @@ async function main() {
 
   await seedContacts();
   await seedOperations(admin.id, vendedor.id);
+  await seedCreditoYCostos(admin.id, vendedor.id);
   await printSummary();
   console.log("✅ Listo.");
 }

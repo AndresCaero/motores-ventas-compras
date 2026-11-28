@@ -1,13 +1,18 @@
 /**
- * Reglas de negocio de compras y ventas (puras, sin base de datos).
+ * Reglas de negocio de compras, ventas y pagos (puras, sin base de datos).
  *
- * - Costo de un motor: el de su compra, convertido con el TC de esa compra.
+ * - Costo de un motor: el de su compra convertido con el TC de esa compra,
+ *   más su parte de los costos extra (flete, aduana…) de esa compra.
  * - Costo de un repuesto: promedio ponderado móvil, llevado en Bs y en USD
- *   por separado (cada compra convertida con su propio TC).
+ *   por separado (cada compra convertida con su propio TC, extras incluidos).
  * - Cada línea de venta guarda una "foto" de su costo en Bs y USD: el margen
  *   histórico no cambia aunque después cambie el promedio.
+ * - Cada pago guarda su moneda y su TC; se aplica al saldo en la moneda de la
+ *   operación (ADR-0003).
  */
+import { toLaPazDateString } from "@/lib/fechas";
 import {
+  convertCents,
   divRoundHalfEven,
   lineSubtotalCents,
   MoneyError,
@@ -44,36 +49,79 @@ function assertRate(rateE4: number) {
   if (error) throw new OperationError(error);
 }
 
+const addBoth = (a: BothCurrencies, b: BothCurrencies): BothCurrencies => ({
+  bobCents: a.bobCents + b.bobCents,
+  usdCents: a.usdCents + b.usdCents,
+});
+
 // ---------------------------------------------------------------------
 //  Costo promedio
 // ---------------------------------------------------------------------
 
-/** Nuevo promedio después de ingresar `qty` unidades a `unitCents`. */
-export function movingAverageCost(stock: number, avgCents: number, qty: number, unitCents: number): number {
+/** Nuevo promedio por unidad después de ingresar `qty` unidades que costaron `totalCents` en total. */
+export function averageAfterAdding(stock: number, avgCents: number, qty: number, totalCents: number): number {
   assertNonNegativeInt(stock, "Stock");
   assertNonNegativeInt(avgCents, "Costo promedio");
-  assertNonNegativeInt(unitCents, "Costo unitario");
+  assertNonNegativeInt(totalCents, "Costo");
   assertPositiveQty(qty);
-  if (stock === 0) return unitCents;
-  const total = BigInt(stock) * BigInt(avgCents) + BigInt(qty) * BigInt(unitCents);
-  return Number(divRoundHalfEven(total, BigInt(stock + qty)));
+  const base = stock === 0 ? 0n : BigInt(stock) * BigInt(avgCents);
+  return Number(divRoundHalfEven(base + BigInt(totalCents), BigInt(stock + qty)));
 }
 
 /**
- * Promedio después de sacar `qty` unidades que habían entrado a `unitCents`
+ * Promedio después de sacar `qty` unidades que habían entrado por `totalCents`
  * (anulación de una compra). Si no queda stock, conserva el último promedio.
  */
-export function removeFromAverage(stock: number, avgCents: number, qty: number, unitCents: number): number {
+export function averageAfterRemoving(stock: number, avgCents: number, qty: number, totalCents: number): number {
   assertNonNegativeInt(stock, "Stock");
   assertNonNegativeInt(avgCents, "Costo promedio");
-  assertNonNegativeInt(unitCents, "Costo unitario");
+  assertNonNegativeInt(totalCents, "Costo");
   assertPositiveQty(qty);
   if (qty > stock) throw new OperationError("No hay stock suficiente para revertir esa compra.");
   const remaining = stock - qty;
   if (remaining === 0) return avgCents;
-  const total = BigInt(stock) * BigInt(avgCents) - BigInt(qty) * BigInt(unitCents);
+  const total = BigInt(stock) * BigInt(avgCents) - BigInt(totalCents);
   if (total <= 0n) return 0;
   return Number(divRoundHalfEven(total, BigInt(remaining)));
+}
+
+// ---------------------------------------------------------------------
+//  Prorrateo
+// ---------------------------------------------------------------------
+
+/**
+ * Reparte `totalCents` según los pesos con el método del resto mayor: la suma
+ * de las partes es exactamente el total. Con pesos en cero reparte parejo.
+ */
+export function prorate(totalCents: number, weights: number[]): number[] {
+  assertNonNegativeInt(totalCents, "Monto a prorratear");
+  weights.forEach((w) => assertNonNegativeInt(w, "Peso del prorrateo"));
+  if (weights.length === 0) return [];
+  const ws = weights.every((w) => w === 0) ? weights.map(() => 1) : weights;
+  const sum = ws.reduce((a, b) => a + BigInt(b), 0n);
+  const total = BigInt(totalCents);
+  const parts = ws.map((w) => (total * BigInt(w)) / sum);
+  const remainders = ws.map((w, i) => ({ i, r: (total * BigInt(w)) % sum }));
+  let left = Number(total - parts.reduce((a, b) => a + b, 0n));
+  remainders.sort((a, b) => (b.r > a.r ? 1 : b.r < a.r ? -1 : a.i - b.i));
+  for (const { i } of remainders) {
+    if (left <= 0) break;
+    parts[i] += 1n;
+    left -= 1;
+  }
+  return parts.map(Number);
+}
+
+/** Costo de un motor en Bs y USD: su compra (con el TC de la compra) más su parte de extras. */
+export function engineCostBoth(p: {
+  subtotalCents: number;
+  currency: Currency;
+  rateE4: number;
+  extraBobCents: number;
+  extraUsdCents: number;
+}): BothCurrencies {
+  const base = wrap(() => toBothCurrencies({ cents: p.subtotalCents, currency: p.currency }, p.rateE4));
+  return addBoth(base, { bobCents: p.extraBobCents, usdCents: p.extraUsdCents });
 }
 
 // ---------------------------------------------------------------------
@@ -87,16 +135,28 @@ export type PurchaseLineInput =
 export type BuiltPurchaseLine<L extends PurchaseLineInput = PurchaseLineInput> = L & {
   quantity: number;
   subtotalCents: number;
-  /** Costo unitario en ambas monedas con el TC de la compra (para el promedio). */
+  /** Costo unitario en ambas monedas con el TC de la compra (sin extras). */
   unitCost: BothCurrencies;
+  /** Parte de los costos extra que le toca a la línea. */
+  extra: BothCurrencies;
+  /** Costo total de la línea: subtotal con el TC de la compra + extras. */
+  landed: BothCurrencies;
 };
 
-export function buildPurchase<L extends PurchaseLineInput>(input: { currency: Currency; rateE4: number; lines: L[] }) {
+/** Un costo extra de la compra (flete, aduana…), con su propia moneda y TC. */
+export type ExtraCostInput = { cents: number; currency: Currency; rateE4: number };
+
+export function buildPurchase<L extends PurchaseLineInput>(input: {
+  currency: Currency;
+  rateE4: number;
+  lines: L[];
+  extras?: ExtraCostInput[];
+}) {
   assertRate(input.rateE4);
   if (input.lines.length === 0) throw new OperationError("La compra debe tener al menos una línea.");
 
   const serials = new Set<string>();
-  const lines: BuiltPurchaseLine<L>[] = input.lines.map((line) => {
+  const base = input.lines.map((line) => {
     const quantity = line.kind === "MOTOR" ? 1 : line.quantity;
     if (line.kind === "MOTOR") {
       const serial = line.serialNumber.trim().toUpperCase();
@@ -107,15 +167,38 @@ export function buildPurchase<L extends PurchaseLineInput>(input: { currency: Cu
       assertPositiveQty(quantity);
     }
     assertNonNegativeInt(line.unitCostCents, "Costo unitario");
-    return wrap(() => ({
-      ...line,
-      quantity,
-      subtotalCents: lineSubtotalCents(quantity, line.unitCostCents),
-      unitCost: toBothCurrencies({ cents: line.unitCostCents, currency: input.currency }, input.rateE4),
-    }));
+    return wrap(() => {
+      const subtotalCents = lineSubtotalCents(quantity, line.unitCostCents);
+      return {
+        ...line,
+        quantity,
+        subtotalCents,
+        unitCost: toBothCurrencies({ cents: line.unitCostCents, currency: input.currency }, input.rateE4),
+        subtotalBoth: toBothCurrencies({ cents: subtotalCents, currency: input.currency }, input.rateE4),
+      };
+    });
   });
 
-  return { lines, totalCents: wrap(() => sumCents(lines.map((l) => l.subtotalCents))) };
+  // Costos extra: cada uno convertido con su propio TC, luego prorrateados por subtotal.
+  const extrasBoth = (input.extras ?? []).map((x) => {
+    assertRate(x.rateE4);
+    if (!Number.isSafeInteger(x.cents) || x.cents <= 0) throw new OperationError("Cada costo adicional debe tener un monto mayor a 0.");
+    return wrap(() => toBothCurrencies({ cents: x.cents, currency: x.currency }, x.rateE4));
+  });
+  const extrasTotal: BothCurrencies = {
+    bobCents: sumCents(extrasBoth.map((x) => x.bobCents)),
+    usdCents: sumCents(extrasBoth.map((x) => x.usdCents)),
+  };
+  const weights = base.map((l) => l.subtotalCents);
+  const extraBob = prorate(extrasTotal.bobCents, weights);
+  const extraUsd = prorate(extrasTotal.usdCents, weights);
+
+  const lines: BuiltPurchaseLine<L>[] = base.map(({ subtotalBoth, ...l }, i) => {
+    const extra = { bobCents: extraBob[i], usdCents: extraUsd[i] };
+    return { ...(l as unknown as L), quantity: l.quantity, subtotalCents: l.subtotalCents, unitCost: l.unitCost, extra, landed: addBoth(subtotalBoth, extra) };
+  });
+
+  return { lines, extrasTotal, totalCents: wrap(() => sumCents(lines.map((l) => l.subtotalCents))) };
 }
 
 // ---------------------------------------------------------------------
@@ -126,8 +209,8 @@ export type EngineForSale = {
   id: string;
   serialNumber: string;
   status: string;
-  /** Costo de su compra (monto de la línea, moneda y TC de esa compra); null si no tiene compra. */
-  cost: OperationAmount | null;
+  /** Costo del motor en ambas monedas (compra + extras); null si no tiene compra vigente. */
+  costBoth: BothCurrencies | null;
 };
 
 export type PartForSale = {
@@ -181,15 +264,13 @@ export function buildSale(
           `El motor ${engine.serialNumber} no está en stock (${STATUS_LABEL[engine.status] ?? engine.status}).`,
         );
       }
-      const cost = engine.cost;
-      if (!cost) throw new OperationError(`El motor ${engine.serialNumber} no tiene una compra registrada.`);
-      const costBoth = wrap(() => toBothCurrencies(cost, cost.rateE4));
+      if (!engine.costBoth) throw new OperationError(`El motor ${engine.serialNumber} no tiene una compra registrada.`);
       return {
         ...line,
         quantity: 1,
         subtotalCents: wrap(() => lineSubtotalCents(1, line.unitPriceCents)),
-        costBobCents: costBoth.bobCents,
-        costUsdCents: costBoth.usdCents,
+        costBobCents: engine.costBoth.bobCents,
+        costUsdCents: engine.costBoth.usdCents,
       };
     }
 
@@ -221,3 +302,42 @@ export function lineMarginBoth(
   const s = toBothCurrencies({ cents: sale.subtotalCents, currency: sale.currency }, sale.rateE4);
   return { bobCents: s.bobCents - cost.costBobCents, usdCents: s.usdCents - cost.costUsdCents };
 }
+
+// ---------------------------------------------------------------------
+//  Pagos y saldos
+// ---------------------------------------------------------------------
+
+/** Saldo pendiente en la moneda de la operación: total − pagos vigentes. */
+export function balanceCents(totalCents: number, payments: { appliedCents: number; status: string }[]): number {
+  return totalCents - sumCents(payments.filter((p) => p.status !== "ANULADA").map((p) => p.appliedCents));
+}
+
+/**
+ * Cuánto descuenta un pago del saldo (en la moneda de la operación).
+ * Un pago en otra moneda se convierte con el TC del pago. Se toleran 1 centavo
+ * de redondeo al pagar todo el saldo en otra moneda.
+ */
+export function applyPayment(p: {
+  balanceCents: number;
+  opCurrency: Currency;
+  payCurrency: Currency;
+  amountCents: number;
+  rateE4: number;
+}): number {
+  assertRate(p.rateE4);
+  if (!Number.isSafeInteger(p.amountCents) || p.amountCents <= 0) throw new OperationError("El monto del pago debe ser mayor a 0.");
+  const applied = wrap(() => convertCents(p.amountCents, p.payCurrency, p.opCurrency, p.rateE4));
+  if (applied <= 0) throw new OperationError("El pago es demasiado chico.");
+  if (applied > p.balanceCents) {
+    if (p.payCurrency !== p.opCurrency && applied - p.balanceCents <= 1) return p.balanceCents;
+    throw new OperationError("El pago supera el saldo pendiente.");
+  }
+  return applied;
+}
+
+/** Vencida: tiene fecha de vencimiento anterior a hoy (La Paz) y saldo pendiente. */
+export function isOverdue(dueDate: Date | null, balance: number, today: string): boolean {
+  return !!dueDate && balance > 0 && toLaPazDateString(dueDate) < today;
+}
+
+export type { OperationAmount };

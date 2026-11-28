@@ -28,6 +28,9 @@ export type PurchaseInput = {
   rateE4: number;
   totalCents: number;
   status: string;
+  /** Costos extra de la compra (flete, aduana…), ya convertidos con su propio TC. */
+  extrasBobCents?: number;
+  extrasUsdCents?: number;
 };
 
 export type SaleRow = {
@@ -57,6 +60,10 @@ export type PurchaseRow = {
   totalCents: number;
   totalBobCents: number;
   totalUsdCents: number;
+  extrasBobCents: number;
+  extrasUsdCents: number;
+  costoTotalBobCents: number;
+  costoTotalUsdCents: number;
 };
 
 export type MarginRow = {
@@ -79,7 +86,9 @@ export type Report = {
   margen: MarginRow[];
   totales: {
     ventas: BothCurrencies;
+    /** Mercadería + costos extra. */
     compras: BothCurrencies;
+    costosExtra: BothCurrencies;
     costoVendido: BothCurrencies;
     margen: BothCurrencies;
     cantidadVentas: number;
@@ -146,6 +155,10 @@ export function buildReport(input: { sales: SaleInput[]; purchases: PurchaseInpu
       totalCents: p.totalCents,
       totalBobCents: total.bobCents,
       totalUsdCents: total.usdCents,
+      extrasBobCents: p.extrasBobCents ?? 0,
+      extrasUsdCents: p.extrasUsdCents ?? 0,
+      costoTotalBobCents: total.bobCents + (p.extrasBobCents ?? 0),
+      costoTotalUsdCents: total.usdCents + (p.extrasUsdCents ?? 0),
     };
   });
 
@@ -155,7 +168,8 @@ export function buildReport(input: { sales: SaleInput[]; purchases: PurchaseInpu
     margen,
     totales: {
       ventas: both(ventas.map((v) => v.totalBobCents), ventas.map((v) => v.totalUsdCents)),
-      compras: both(compras.map((c) => c.totalBobCents), compras.map((c) => c.totalUsdCents)),
+      compras: both(compras.map((c) => c.costoTotalBobCents), compras.map((c) => c.costoTotalUsdCents)),
+      costosExtra: both(compras.map((c) => c.extrasBobCents), compras.map((c) => c.extrasUsdCents)),
       costoVendido: both(ventas.map((v) => v.costoBobCents), ventas.map((v) => v.costoUsdCents)),
       margen: both(ventas.map((v) => v.margenBobCents), ventas.map((v) => v.margenUsdCents)),
       cantidadVentas: ventas.length,

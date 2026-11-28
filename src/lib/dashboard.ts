@@ -2,7 +2,7 @@
  * Cálculos del panel (puros). Los totales del mes salen de `buildReport`,
  * así el panel y el reporte siempre dan lo mismo.
  */
-import { lineSubtotalCents, sumCents, toBothCurrencies, type BothCurrencies, type OperationAmount } from "@/lib/money/money";
+import { lineSubtotalCents, sumCents, type BothCurrencies } from "@/lib/money/money";
 import { monthKey } from "@/lib/fechas";
 
 export type StockValuation = {
@@ -11,12 +11,12 @@ export type StockValuation = {
   total: BothCurrencies;
 };
 
-/** Motores en stock al costo de su compra (TC de la compra) + repuestos × costo promedio. */
+/** Motores en stock a su costo (compra con su TC + costos extra) + repuestos × costo promedio. */
 export function stockValuation(
-  engines: { cost: OperationAmount | null }[],
+  engines: { costBoth: BothCurrencies | null }[],
   parts: { stock: number; avgCostBobCents: number; avgCostUsdCents: number }[],
 ): StockValuation {
-  const engineCosts = engines.flatMap((e) => (e.cost ? [toBothCurrencies(e.cost, e.cost.rateE4)] : []));
+  const engineCosts = engines.flatMap((e) => (e.costBoth ? [e.costBoth] : []));
   const inStock = parts.filter((p) => p.stock > 0);
   const motores = {
     cantidad: engines.length,

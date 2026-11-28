@@ -1,6 +1,6 @@
 import { getSession } from "@/lib/dal";
 import { dayRange, parseDateInput } from "@/lib/fechas";
-import { reportData } from "@/lib/queries";
+import { balancesData, reportData } from "@/lib/queries";
 import { reportToExcel } from "@/lib/reports/excel";
 import { reportToPdf } from "@/lib/reports/pdf";
 
@@ -34,8 +34,8 @@ export async function GET(request: Request) {
     return new Response(e instanceof Error ? e.message : "Fechas inválidas.", { status: 400 });
   }
 
-  const report = await reportData(desde, hasta);
-  const body = formato === "xlsx" ? await reportToExcel(report, desde, hasta) : await reportToPdf(report, desde, hasta);
+  const [report, saldos] = await Promise.all([reportData(desde, hasta), balancesData()]);
+  const body = formato === "xlsx" ? await reportToExcel(report, desde, hasta, saldos) : await reportToPdf(report, desde, hasta, saldos);
 
   return new Response(new Uint8Array(body), {
     headers: {

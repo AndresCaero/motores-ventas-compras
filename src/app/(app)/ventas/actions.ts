@@ -1,10 +1,22 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireAdmin, requireStaff } from "@/lib/dal";
-import { annulSale, registerSale } from "@/lib/operations/service";
+import { annulPayment, annulSale, registerPayment, registerSale } from "@/lib/operations/service";
 import { guard, type Result } from "@/lib/result";
-import { PAYMENT, cantidad, fechaOperacion, moneda, monto, obligatorio, opcional, tipoDeCambio } from "@/lib/validation";
+import {
+  PAYMENT,
+  cantidad,
+  condicion,
+  fechaOperacion,
+  moneda,
+  monto,
+  obligatorio,
+  opcional,
+  pagoSchema,
+  tipoDeCambio,
+} from "@/lib/validation";
 
 const lineaMotor = z.object({
   kind: z.literal("MOTOR"),
@@ -30,6 +42,7 @@ const ventaSchema = z
     tc: tipoDeCambio,
     formaPago: z.enum(PAYMENT, { error: "Elija la forma de pago." }),
     notas: opcional(500),
+    ...condicion,
     lineas: z.array(z.union([lineaMotor, lineaRepuesto])).min(1, "Agregue al menos un motor o un repuesto.").max(100),
   })
   .refine((v) => !!v.customerId || !!v.nuevoCliente, "Elija un cliente o registre uno nuevo.");
@@ -47,6 +60,9 @@ export async function registrarVenta(raw: unknown): Promise<Result<{ id: string;
         rateE4: d.tc,
         paymentMethod: d.formaPago,
         notes: d.notas,
+        terms: d.condicion,
+        dueDate: d.vence,
+        downPaymentCents: d.anticipo,
         lines: d.lineas.map((l) =>
           l.kind === "MOTOR"
             ? { kind: "MOTOR" as const, engineId: l.engineId, unitPriceCents: l.precio }
@@ -63,5 +79,31 @@ export async function anularVenta(id: string, motivo: string): Promise<Result<{ 
   return guard(async () => {
     const reason = z.string().trim().min(3, "Escriba el motivo de la anulación.").max(300).parse(motivo);
     return annulSale(z.string().min(1).parse(id), reason, user.id);
+  });
+}
+
+/** Cobro de una venta (cuenta por cobrar). Lo registra cualquier persona con sesión. */
+export async function registrarCobro(saleId: string, raw: unknown): Promise<Result<{ saldoCents: number }>> {
+  const user = await requireStaff();
+  return guard(async () => {
+    const d = pagoSchema.parse(raw);
+    const r = await registerPayment(
+      "VENTA",
+      z.string().min(1).parse(saleId),
+      { date: d.fecha, currency: d.moneda, rateE4: d.tc, amountCents: d.monto, method: d.metodo, notes: d.notas },
+      user.id,
+    );
+    revalidatePath(`/ventas/${saleId}`);
+    return { saldoCents: r.saldoCents };
+  });
+}
+
+/** Anular un cobro: solo el administrador. */
+export async function anularCobro(paymentId: string, motivo: string): Promise<Result<null>> {
+  await requireAdmin();
+  return guard(async () => {
+    const reason = z.string().trim().min(3, "Escriba el motivo de la anulación.").max(300).parse(motivo);
+    await annulPayment("VENTA", z.string().min(1).parse(paymentId), reason);
+    return null;
   });
 }

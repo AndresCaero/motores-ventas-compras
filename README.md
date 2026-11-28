@@ -2,7 +2,7 @@
 
 Sistema para el emprendimiento de motores de autos y camionetas y sus repuestos: compras y ventas con el tipo de cambio de cada operación, stock automático y reportes descargables (Excel y PDF) en bolivianos y dólares.
 
-**Estado:** archivado (solo lectura). Fases 1 a 4 completas (MVP): ingreso con roles, compras y ventas con su tipo de cambio, stock y costo promedio automáticos, anulaciones, inventario, panel del mes y reportes de ventas, compras y margen en Excel y PDF (Bs y USD). Queda la fase 5 (crédito y costos de importación), que depende de preguntas abiertas con el dueño.
+**Estado:** las cinco fases del PRD están completas: ingreso con roles, compras y ventas con su tipo de cambio, stock y costo promedio automáticos, anulaciones, inventario, panel del mes, reportes de ventas, compras y margen en Excel y PDF (Bs y USD), ventas y compras a crédito con pagos en cualquier moneda (cuentas por cobrar y por pagar) y costos de importación prorrateados (ADR-0003). Los supuestos de la fase 5 están por confirmar con el dueño.
 
 **En línea:** https://motores-ventas-compras.vercel.app (base de producción en Neon, sin datos de ejemplo). Detalles de despliegue en [`CLAUDE.md`](CLAUDE.md#despliegue-vercel).
 
@@ -30,7 +30,7 @@ Usuarios de prueba del seed: `admin@motores.test` y `vendedor@motores.test`, con
 2. Compras, ventas y stock ✓
 3. Reportes Excel y PDF ✓
 4. Panel e inventario ✓
-5. Crédito y costos de importación (pendiente)
+5. Crédito y costos de importación ✓
 
 ## Stack
 

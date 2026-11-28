@@ -2,9 +2,20 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CamposOperacion, ResumenTotal, subtotalOrNull, type Cabecera } from "@/components/campos-operacion";
-import { CONDITION_LABEL, FUEL_LABEL } from "@/lib/labels";
-import { formatMoney } from "@/lib/money/money";
+import {
+  CamposCondicion,
+  CamposOperacion,
+  ResumenTotal,
+  centsOrNull,
+  rateOrNull,
+  subtotalOrNull,
+  type Cabecera,
+  type Condicion,
+} from "@/components/campos-operacion";
+import { CONDITION_LABEL, EXTRA_LABEL, FUEL_LABEL, PAYMENT_LABEL } from "@/lib/labels";
+import { convertCents, formatMoney, type Currency } from "@/lib/money/money";
+
+type Extra = { key: number; tipo: string; descripcion: string; moneda: Currency; tc: string; monto: string };
 import { registrarCompra } from "../actions";
 
 type Motor = {
@@ -64,12 +75,23 @@ export function FormularioCompra({
   const [cabecera, setCabecera] = useState<Cabecera>({ fecha: hoy, moneda: "USD", tc: tcSugerido });
   const [notas, setNotas] = useState("");
   const [lineas, setLineas] = useState<Linea[]>([]);
+  const [extras, setExtras] = useState<Extra[]>([]);
+  const [condicion, setCondicion] = useState<Condicion>({ condicion: "CONTADO", vence: "", anticipo: "" });
+  const [formaPago, setFormaPago] = useState("TRANSFERENCIA");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   const subtotales = lineas.map((l) => subtotalOrNull(l.kind === "MOTOR" ? 1 : l.cantidad, l.costo));
   const total = subtotales.reduce<number>((a, s) => a + (s ?? 0), 0);
   const incompleto = subtotales.some((s) => s === null);
+  // Costos extra llevados a la moneda de la compra (cada uno con su TC), solo para mostrar.
+  const extrasEnMoneda = extras.reduce<number | null>((acc, x) => {
+    const c = centsOrNull(x.monto);
+    const r = rateOrNull(x.tc);
+    if (acc === null || c === null || r === null) return null;
+    return acc + convertCents(c, x.moneda, cabecera.moneda, r);
+  }, 0);
+  const updateExtra = (key: number, patch: Partial<Extra>) => setExtras((xs) => xs.map((x) => (x.key === key ? { ...x, ...patch } : x)));
 
   const update = (key: number, fn: (l: Linea) => Linea) => setLineas((ls) => ls.map((l) => (l.key === key ? fn(l) : l)));
   const remove = (key: number) => setLineas((ls) => ls.filter((l) => l.key !== key));
@@ -83,6 +105,11 @@ export function FormularioCompra({
       moneda: cabecera.moneda,
       tc: cabecera.tc,
       notas,
+      condicion: condicion.condicion,
+      vence: condicion.condicion === "CREDITO" ? condicion.vence : "",
+      anticipo: condicion.condicion === "CREDITO" ? condicion.anticipo : "",
+      formaPago,
+      extras: extras.map((x) => ({ tipo: x.tipo, descripcion: x.descripcion, moneda: x.moneda, tc: x.tc, monto: x.monto })),
       lineas: lineas.map((l) =>
         l.kind === "MOTOR"
           ? { kind: l.kind, costo: l.costo, motor: l.motor }
@@ -206,6 +233,86 @@ export function FormularioCompra({
             + Repuesto
           </button>
         </div>
+      </section>
+
+      <section className="space-y-4" aria-labelledby="extras-compra">
+        <div>
+          <h2 id="extras-compra" className="font-semibold">
+            Costos adicionales (flete, aduana, transporte)
+          </h2>
+          <p className="text-sm text-tinta-suave">
+            Se reparten entre los motores y repuestos según el valor de cada línea y entran a su costo. Cada uno con su moneda y su tipo
+            de cambio.
+          </p>
+        </div>
+        {extras.map((x) => (
+          <fieldset key={x.key} className="caja grid gap-4 p-5 sm:grid-cols-[1fr_1.4fr_0.8fr_0.8fr_1fr_auto] sm:items-end">
+            <legend className="sr-only">Costo adicional</legend>
+            <label className="block">
+              <span className="etiqueta">Tipo</span>
+              <select className="campo" value={x.tipo} onChange={(e) => updateExtra(x.key, { tipo: e.target.value })}>
+                {Object.entries(EXTRA_LABEL).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="etiqueta">Detalle (opcional)</span>
+              <input className="campo" value={x.descripcion} maxLength={120} onChange={(e) => updateExtra(x.key, { descripcion: e.target.value })} />
+            </label>
+            <label className="block">
+              <span className="etiqueta">Moneda</span>
+              <select className="campo" value={x.moneda} onChange={(e) => updateExtra(x.key, { moneda: e.target.value as Currency })}>
+                <option value="BOB">Bs</option>
+                <option value="USD">$us</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="etiqueta">TC</span>
+              <input className="campo cifra" inputMode="decimal" value={x.tc} onChange={(e) => updateExtra(x.key, { tc: e.target.value })} />
+            </label>
+            <label className="block">
+              <span className="etiqueta">Monto</span>
+              <input className="campo cifra" inputMode="decimal" value={x.monto} onChange={(e) => updateExtra(x.key, { monto: e.target.value })} />
+            </label>
+            <button type="button" className="boton boton-linea min-h-11 px-3 text-sm" onClick={() => setExtras((xs) => xs.filter((y) => y.key !== x.key))}>
+              Quitar
+            </button>
+          </fieldset>
+        ))}
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            className="boton boton-linea"
+            onClick={() => setExtras((xs) => [...xs, { key: nextKey++, tipo: "FLETE", descripcion: "", moneda: "BOB", tc: cabecera.tc, monto: "" }])}
+          >
+            + Costo adicional
+          </button>
+          {extras.length > 0 && (
+            <span className="cifra text-sm text-tinta-suave" aria-live="polite">
+              {extrasEnMoneda === null ? "Revise los montos y tipos de cambio." : `Total adicional ≈ ${formatMoney(extrasEnMoneda, cabecera.moneda)}`}
+            </span>
+          )}
+        </div>
+      </section>
+
+      <section className="caja space-y-4 p-5" aria-labelledby="pago-compra">
+        <h2 id="pago-compra" className="font-semibold">
+          Pago al proveedor
+        </h2>
+        <CamposCondicion valor={condicion} onChange={setCondicion} moneda={cabecera.moneda} hoy={hoy} totalCents={total} />
+        <label className="block sm:max-w-xs">
+          <span className="etiqueta">{condicion.condicion === "CONTADO" ? "Forma de pago" : "Forma de pago del anticipo"}</span>
+          <select className="campo" value={formaPago} onChange={(e) => setFormaPago(e.target.value)}>
+            {Object.entries(PAYMENT_LABEL).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </label>
       </section>
 
       <label className="block">

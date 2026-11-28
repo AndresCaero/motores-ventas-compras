@@ -2,7 +2,14 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CamposOperacion, ResumenTotal, subtotalOrNull, type Cabecera } from "@/components/campos-operacion";
+import {
+  CamposCondicion,
+  CamposOperacion,
+  ResumenTotal,
+  subtotalOrNull,
+  type Cabecera,
+  type Condicion,
+} from "@/components/campos-operacion";
 import { PAYMENT_LABEL } from "@/lib/labels";
 import { formatMoney } from "@/lib/money/money";
 import { registrarVenta } from "../actions";
@@ -32,6 +39,7 @@ export function FormularioVenta({
   const [nuevoCliente, setNuevoCliente] = useState({ name: "", ciNit: "", phone: "", city: "" });
   const [cabecera, setCabecera] = useState<Cabecera>({ fecha: hoy, moneda: "USD", tc: tcSugerido });
   const [formaPago, setFormaPago] = useState("EFECTIVO");
+  const [condicion, setCondicion] = useState<Condicion>({ condicion: "CONTADO", vence: "", anticipo: "" });
   const [notas, setNotas] = useState("");
   const [lineas, setLineas] = useState<Linea[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +65,9 @@ export function FormularioVenta({
       tc: cabecera.tc,
       formaPago,
       notas,
+      condicion: condicion.condicion,
+      vence: condicion.condicion === "CREDITO" ? condicion.vence : "",
+      anticipo: condicion.condicion === "CREDITO" ? condicion.anticipo : "",
       lineas: lineas.map((l) =>
         l.kind === "MOTOR"
           ? { kind: l.kind, engineId: l.engineId, precio: l.precio }
@@ -130,6 +141,7 @@ export function FormularioVenta({
           </div>
         )}
         <CamposOperacion valor={cabecera} onChange={setCabecera} hoy={hoy} tcSugerido={tcSugerido} />
+        <CamposCondicion valor={condicion} onChange={setCondicion} moneda={cabecera.moneda} hoy={hoy} totalCents={total} />
       </section>
 
       <section className="space-y-4" aria-labelledby="lineas-venta">

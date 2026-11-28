@@ -87,3 +87,50 @@ export const moneda = z.enum(["BOB", "USD"], { error: "Elija la moneda." });
 export const FUEL = ["GASOLINA", "DIESEL", "GNV", "OTRO"] as const;
 export const CONDITION = ["NUEVO", "USADO", "REACONDICIONADO"] as const;
 export const PAYMENT = ["EFECTIVO", "TRANSFERENCIA", "QR", "TARJETA", "OTRO"] as const;
+export const EXTRA_TYPES = ["FLETE", "ADUANA", "TRANSPORTE", "OTRO"] as const;
+
+/** Fecha de vencimiento (puede ser futura); "" → null. Se guarda al mediodía de La Paz. */
+export const fechaVencimiento = z
+  .string()
+  .optional()
+  .transform((value, ctx) => {
+    if (!value) return null;
+    try {
+      return new Date(`${parseDateInput(value)}T12:00:00-04:00`);
+    } catch (e) {
+      ctx.addIssue({ code: "custom", message: errorMessage(e) });
+      return z.NEVER;
+    }
+  });
+
+/** Monto opcional ("" → null). */
+export const montoOpcional = (campo: string) =>
+  z
+    .string()
+    .optional()
+    .transform((value, ctx) => {
+      if (!value?.trim()) return null;
+      try {
+        return parseAmountToCents(value);
+      } catch (e) {
+        ctx.addIssue({ code: "custom", message: `${campo}: ${errorMessage(e)}` });
+        return z.NEVER;
+      }
+    });
+
+/** Condición de pago de una compra o venta. */
+export const condicion = {
+  condicion: z.enum(["CONTADO", "CREDITO"], { error: "Elija si es de contado o a crédito." }),
+  vence: fechaVencimiento,
+  anticipo: montoOpcional("El anticipo"),
+};
+
+/** Un pago (cobro de venta o pago de compra), en cualquier moneda con su TC. */
+export const pagoSchema = z.object({
+  fecha: fechaOperacion,
+  moneda,
+  tc: tipoDeCambio,
+  monto: monto("El monto del pago"),
+  metodo: z.enum(PAYMENT, { error: "Elija la forma de pago." }),
+  notas: opcional(300),
+});

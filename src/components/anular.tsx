@@ -44,8 +44,8 @@ export function Anular({
     >
       <p className="text-sm text-tinta-suave">
         {que === "venta"
-          ? "Los motores vuelven a stock y los repuestos vuelven al inventario."
-          : "Los repuestos salen del inventario y los motores quedan de baja."}{" "}
+          ? "Los motores vuelven a stock y los repuestos vuelven al inventario. Si ya cobró algo, devuélvalo al cliente: los cobros quedan registrados."
+          : "Los repuestos salen del inventario y los motores quedan de baja. Si ya pagó algo, gestione la devolución con el proveedor."}{" "}
         La {que} queda en el historial como anulada y no cuenta en los reportes.
       </p>
       <label className="block">

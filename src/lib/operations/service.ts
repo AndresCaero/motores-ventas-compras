@@ -1,21 +1,26 @@
 /**
- * Servicio de compras, ventas y anulaciones: cada operación es una sola
- * transacción. Las filas de motores y repuestos que se tocan se bloquean con
- * `SELECT … FOR UPDATE` antes de leerlas, así dos ventas simultáneas no pueden
- * vender el mismo motor ni dejar el stock o el costo promedio mal calculados.
+ * Servicio de compras, ventas, pagos y anulaciones: cada operación es una sola
+ * transacción. Las filas que se tocan (motores, repuestos, la operación al
+ * pagar) se bloquean con `SELECT … FOR UPDATE` antes de leerlas: dos ventas
+ * simultáneas no pueden vender el mismo motor, dejar el stock o el costo
+ * promedio mal calculados, ni dos pagos superar el saldo.
  *
  * Sin `server-only` a propósito: el seed también lo usa.
  */
 import { Prisma } from "@/generated/prisma/client";
-import type { EngineCondition, FuelType, PaymentMethod } from "@/generated/prisma/enums";
+import type { EngineCondition, ExtraCostType, FuelType, PaymentMethod, PaymentTerms } from "@/generated/prisma/enums";
 import { prisma, type Tx } from "@/lib/db";
+import { toLaPazDateString } from "@/lib/fechas";
 import { parseRate, rateToDecimalString, toBothCurrencies, type Currency } from "@/lib/money/money";
 import {
+  applyPayment,
+  averageAfterAdding,
+  averageAfterRemoving,
+  balanceCents,
   buildPurchase,
   buildSale,
-  movingAverageCost,
+  engineCostBoth,
   OperationError,
-  removeFromAverage,
   type SaleLineInput,
 } from "./rules";
 
@@ -50,18 +55,36 @@ export type PurchaseLine =
   | { kind: "MOTOR"; unitCostCents: number; engine: NewEngineData }
   | { kind: "REPUESTO"; quantity: number; unitCostCents: number; sparePartId?: string | null; newPart?: NewPartData | null };
 
-export type RegisterPurchaseInput = {
+export type ExtraCostData = {
+  type: ExtraCostType;
+  description?: string | null;
+  currency: Currency;
+  rateE4: number;
+  amountCents: number;
+};
+
+/** Condición de pago: de contado se paga todo al registrar; a crédito, el anticipo (opcional). */
+export type TermsInput = {
+  terms?: PaymentTerms;
+  dueDate?: Date | null;
+  /** Anticipo en la moneda de la operación (solo a crédito). */
+  downPaymentCents?: number | null;
+  paymentMethod?: PaymentMethod;
+};
+
+export type RegisterPurchaseInput = TermsInput & {
   supplierId: string;
   date: Date;
   currency: Currency;
   rateE4: number;
   notes?: string | null;
   lines: PurchaseLine[];
+  extras?: ExtraCostData[];
 };
 
 export type NewCustomerData = { name: string; ciNit?: string | null; phone?: string | null; city?: string | null };
 
-export type RegisterSaleInput = {
+export type RegisterSaleInput = TermsInput & {
   customerId?: string | null;
   newCustomer?: NewCustomerData | null;
   date: Date;
@@ -72,12 +95,22 @@ export type RegisterSaleInput = {
   lines: SaleLineInput[];
 };
 
+export type PaymentInput = {
+  date: Date;
+  currency: Currency;
+  rateE4: number;
+  amountCents: number;
+  method: PaymentMethod;
+  notes?: string | null;
+};
+
 // ---------------------------------------------------------------------
 //  Utilidades
 // ---------------------------------------------------------------------
 
 const normalizeSerial = (s: string) => s.trim().toUpperCase();
 const normalizeSku = (s: string) => s.trim().toUpperCase();
+const unique = <T,>(xs: T[]) => [...new Set(xs)];
 
 async function lockParts(tx: Tx, ids: string[]) {
   if (ids.length === 0) return;
@@ -89,7 +122,22 @@ async function lockEngines(tx: Tx, ids: string[]) {
   await tx.$queryRaw`SELECT id FROM "Engine" WHERE id IN (${Prisma.join(ids)}) FOR UPDATE`;
 }
 
-const unique = <T,>(xs: T[]) => [...new Set(xs)];
+/** Pagos iniciales según la condición: de contado, el total; a crédito, el anticipo si hay. */
+function initialPayment(input: TermsInput & { date: Date; currency: Currency; rateE4: number }, totalCents: number) {
+  const terms = input.terms ?? "CONTADO";
+  if (terms === "CONTADO") {
+    return totalCents > 0 ? { amountCents: totalCents } : null;
+  }
+  // Se comparan días de La Paz, no instantes: vencer el mismo día de la operación es válido.
+  if (input.dueDate && toLaPazDateString(input.dueDate) < toLaPazDateString(input.date)) {
+    throw new OperationError("El vencimiento no puede ser anterior a la fecha de la operación.");
+  }
+  const down = input.downPaymentCents ?? 0;
+  if (down < 0 || !Number.isSafeInteger(down)) throw new OperationError("Anticipo inválido.");
+  if (down > totalCents) throw new OperationError("El anticipo no puede ser mayor que el total.");
+  if (down === totalCents) throw new OperationError("Si se paga todo, registre la operación de contado.");
+  return down > 0 ? { amountCents: down } : null;
+}
 
 // ---------------------------------------------------------------------
 //  Compras
@@ -104,7 +152,9 @@ export async function registerPurchase(input: RegisterPurchaseInput, userId: str
         ? { ...l, serialNumber: l.engine.serialNumber }
         : { ...l, sparePartKey: l.sparePartId ?? `nuevo:${normalizeSku(l.newPart?.sku ?? "")}` },
     ),
+    extras: (input.extras ?? []).map((x) => ({ cents: x.amountCents, currency: x.currency, rateE4: x.rateE4 })),
   });
+  const pay = initialPayment(input, built.totalCents);
 
   return prisma.$transaction(async (tx) => {
     const supplier = await tx.supplier.findUnique({ where: { id: input.supplierId } });
@@ -154,6 +204,7 @@ export async function registerPurchase(input: RegisterPurchaseInput, userId: str
 
     const items: Prisma.PurchaseItemCreateWithoutPurchaseInput[] = [];
     for (const l of built.lines) {
+      const extras = { extraBobCents: l.extra.bobCents, extraUsdCents: l.extra.usdCents };
       if (l.kind === "MOTOR") {
         const e = l.engine;
         const engine = await tx.engine.create({
@@ -170,17 +221,19 @@ export async function registerPurchase(input: RegisterPurchaseInput, userId: str
             notes: e.notes?.trim() || null,
           },
         });
-        items.push({ engine: { connect: { id: engine.id } }, quantity: 1, unitCostCents: l.unitCostCents, subtotalCents: l.subtotalCents });
+        items.push({ engine: { connect: { id: engine.id } }, quantity: 1, unitCostCents: l.unitCostCents, subtotalCents: l.subtotalCents, ...extras });
       } else {
         const part = parts.get(partIdOf(l))!;
-        part.avgCostBobCents = movingAverageCost(part.stock, part.avgCostBobCents, l.quantity, l.unitCost.bobCents);
-        part.avgCostUsdCents = movingAverageCost(part.stock, part.avgCostUsdCents, l.quantity, l.unitCost.usdCents);
+        // El costo que entra al promedio incluye la parte de flete, aduana, etc.
+        part.avgCostBobCents = averageAfterAdding(part.stock, part.avgCostBobCents, l.quantity, l.landed.bobCents);
+        part.avgCostUsdCents = averageAfterAdding(part.stock, part.avgCostUsdCents, l.quantity, l.landed.usdCents);
         part.stock += l.quantity;
         items.push({
           sparePart: { connect: { id: part.id } },
           quantity: l.quantity,
           unitCostCents: l.unitCostCents,
           subtotalCents: l.subtotalCents,
+          ...extras,
         });
       }
     }
@@ -192,16 +245,42 @@ export async function registerPurchase(input: RegisterPurchaseInput, userId: str
       });
     }
 
+    const rate = rateToDecimalString(input.rateE4);
     return tx.purchase.create({
       data: {
         date: input.date,
         supplierId: supplier.id,
         currency: input.currency,
-        exchangeRate: rateToDecimalString(input.rateE4),
+        exchangeRate: rate,
         totalCents: built.totalCents,
         notes: input.notes?.trim() || null,
+        terms: input.terms ?? "CONTADO",
+        dueDate: input.terms === "CREDITO" ? (input.dueDate ?? null) : null,
         createdById: userId,
         items: { create: items },
+        extraCosts: {
+          create: (input.extras ?? []).map((x) => ({
+            type: x.type,
+            description: x.description?.trim() || null,
+            currency: x.currency,
+            exchangeRate: rateToDecimalString(x.rateE4),
+            amountCents: x.amountCents,
+          })),
+        },
+        payments: pay
+          ? {
+              create: {
+                date: input.date,
+                currency: input.currency,
+                exchangeRate: rate,
+                amountCents: pay.amountCents,
+                appliedCents: pay.amountCents,
+                method: input.paymentMethod ?? "EFECTIVO",
+                notes: input.terms === "CREDITO" ? "Anticipo" : null,
+                createdById: userId,
+              },
+            }
+          : undefined,
       },
       select: { id: true, number: true },
     });
@@ -210,8 +289,8 @@ export async function registerPurchase(input: RegisterPurchaseInput, userId: str
 
 /**
  * Anula una compra. El costo promedio de sus repuestos se recalcula sacando
- * esas unidades a su costo: si entre medio hubo otras compras o ventas del mismo
- * repuesto, el resultado es una aproximación (no se rehace todo el historial).
+ * esas unidades a su costo (con extras): si entre medio hubo otras compras o
+ * ventas del mismo repuesto, el resultado es una aproximación.
  */
 export async function annulPurchase(purchaseId: string, reason: string, userId: string) {
   if (!reason.trim()) throw new OperationError("Escriba el motivo de la anulación.");
@@ -239,9 +318,9 @@ export async function annulPurchase(purchaseId: string, reason: string, userId: 
       if (p.stock < item.quantity) {
         throw new OperationError(`No se puede anular: del repuesto ${p.sku} quedan ${p.stock} y la compra ingresó ${item.quantity}.`);
       }
-      const unit = toBothCurrencies({ cents: item.unitCostCents, currency: purchase.currency }, rateE4);
-      p.avgCostBobCents = removeFromAverage(p.stock, p.avgCostBobCents, item.quantity, unit.bobCents);
-      p.avgCostUsdCents = removeFromAverage(p.stock, p.avgCostUsdCents, item.quantity, unit.usdCents);
+      const landed = engineCostBoth({ ...item, currency: purchase.currency, rateE4 });
+      p.avgCostBobCents = averageAfterRemoving(p.stock, p.avgCostBobCents, item.quantity, landed.bobCents);
+      p.avgCostUsdCents = averageAfterRemoving(p.stock, p.avgCostUsdCents, item.quantity, landed.usdCents);
       p.stock -= item.quantity;
     }
 
@@ -319,28 +398,32 @@ export async function registerSale(input: RegisterSaleInput, userId: string) {
           id: e.id,
           serialNumber: e.serialNumber,
           status: e.status,
-          cost:
+          costBoth:
             e.purchaseItem && e.purchaseItem.purchase.status === "REGISTRADA"
-              ? {
-                  cents: e.purchaseItem.subtotalCents,
+              ? engineCostBoth({
+                  ...e.purchaseItem,
                   currency: e.purchaseItem.purchase.currency,
                   rateE4: parseRate(e.purchaseItem.purchase.exchangeRate),
-                }
+                })
               : null,
         })),
         parts,
       },
     );
+    const pay = initialPayment(input, built.totalCents);
+    const rate = rateToDecimalString(input.rateE4);
 
     const sale = await tx.sale.create({
       data: {
         date: input.date,
         customerId,
         currency: input.currency,
-        exchangeRate: rateToDecimalString(input.rateE4),
+        exchangeRate: rate,
         totalCents: built.totalCents,
         paymentMethod: input.paymentMethod,
         notes: input.notes?.trim() || null,
+        terms: input.terms ?? "CONTADO",
+        dueDate: input.terms === "CREDITO" ? (input.dueDate ?? null) : null,
         createdById: userId,
         items: {
           create: built.lines.map((l) => ({
@@ -353,6 +436,20 @@ export async function registerSale(input: RegisterSaleInput, userId: string) {
             costUsdCents: l.costUsdCents,
           })),
         },
+        payments: pay
+          ? {
+              create: {
+                date: input.date,
+                currency: input.currency,
+                exchangeRate: rate,
+                amountCents: pay.amountCents,
+                appliedCents: pay.amountCents,
+                method: input.paymentMethod,
+                notes: input.terms === "CREDITO" ? "Anticipo" : null,
+                createdById: userId,
+              },
+            }
+          : undefined,
       },
       select: { id: true, number: true },
     });
@@ -396,10 +493,8 @@ export async function annulSale(saleId: string, reason: string, userId: string) 
     for (const item of sale.items) {
       if (!item.sparePartId) continue;
       const p = parts.get(item.sparePartId)!;
-      const unitBob = Math.round(item.costBobCents / item.quantity);
-      const unitUsd = Math.round(item.costUsdCents / item.quantity);
-      p.avgCostBobCents = movingAverageCost(p.stock, p.avgCostBobCents, item.quantity, unitBob);
-      p.avgCostUsdCents = movingAverageCost(p.stock, p.avgCostUsdCents, item.quantity, unitUsd);
+      p.avgCostBobCents = averageAfterAdding(p.stock, p.avgCostBobCents, item.quantity, item.costBobCents);
+      p.avgCostUsdCents = averageAfterAdding(p.stock, p.avgCostUsdCents, item.quantity, item.costUsdCents);
       p.stock += item.quantity;
     }
     for (const p of parts.values()) {
@@ -418,6 +513,66 @@ export async function annulSale(saleId: string, reason: string, userId: string) 
 }
 
 // ---------------------------------------------------------------------
+//  Pagos (cobros de ventas y pagos de compras)
+// ---------------------------------------------------------------------
+
+export type PaymentKind = "VENTA" | "COMPRA";
+
+/** Registra un pago y lo aplica al saldo, en la moneda de la operación. */
+export async function registerPayment(kind: PaymentKind, operationId: string, input: PaymentInput, userId: string) {
+  return prisma.$transaction(async (tx) => {
+    if (kind === "VENTA") await tx.$queryRaw`SELECT id FROM "Sale" WHERE id = ${operationId} FOR UPDATE`;
+    else await tx.$queryRaw`SELECT id FROM "Purchase" WHERE id = ${operationId} FOR UPDATE`;
+
+    const op =
+      kind === "VENTA"
+        ? await tx.sale.findUnique({ where: { id: operationId }, include: { payments: true } })
+        : await tx.purchase.findUnique({ where: { id: operationId }, include: { payments: true } });
+    if (!op) throw new OperationError(kind === "VENTA" ? "La venta no existe." : "La compra no existe.");
+    if (op.status === "ANULADA") throw new OperationError("No se pueden registrar pagos en una operación anulada.");
+    if (toLaPazDateString(input.date) < toLaPazDateString(op.date)) {
+      throw new OperationError("El pago no puede ser anterior a la operación.");
+    }
+
+    const saldo = balanceCents(op.totalCents, op.payments);
+    if (saldo <= 0) throw new OperationError("Esta operación ya está pagada.");
+    const appliedCents = applyPayment({
+      balanceCents: saldo,
+      opCurrency: op.currency,
+      payCurrency: input.currency,
+      amountCents: input.amountCents,
+      rateE4: input.rateE4,
+    });
+
+    const data = {
+      date: input.date,
+      currency: input.currency,
+      exchangeRate: rateToDecimalString(input.rateE4),
+      amountCents: input.amountCents,
+      appliedCents,
+      method: input.method,
+      notes: input.notes?.trim() || null,
+      createdById: userId,
+    };
+    const payment =
+      kind === "VENTA"
+        ? await tx.salePayment.create({ data: { ...data, saleId: op.id }, select: { id: true } })
+        : await tx.purchasePayment.create({ data: { ...data, purchaseId: op.id }, select: { id: true } });
+    return { id: payment.id, appliedCents, saldoCents: saldo - appliedCents };
+  }, TX_OPTIONS);
+}
+
+export async function annulPayment(kind: PaymentKind, paymentId: string, reason: string) {
+  if (!reason.trim()) throw new OperationError("Escriba el motivo de la anulación.");
+  const data = { status: "ANULADA" as const, annulledAt: new Date(), annulReason: reason.trim() };
+  const { count } =
+    kind === "VENTA"
+      ? await prisma.salePayment.updateMany({ where: { id: paymentId, status: "REGISTRADA" }, data })
+      : await prisma.purchasePayment.updateMany({ where: { id: paymentId, status: "REGISTRADA" }, data });
+  if (count === 0) throw new OperationError("El pago no existe o ya está anulado.");
+}
+
+// ---------------------------------------------------------------------
 //  Sugerencias
 // ---------------------------------------------------------------------
 
@@ -430,3 +585,5 @@ export async function lastExchangeRate(): Promise<number | null> {
   const latest = [p, s].filter((x) => x !== null).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
   return latest ? parseRate(latest.exchangeRate) : null;
 }
+
+export { toBothCurrencies };

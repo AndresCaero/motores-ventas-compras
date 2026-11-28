@@ -3,6 +3,7 @@ import ExcelJS from "exceljs";
 import { formatDateBo } from "@/lib/fechas";
 import { PAYMENT_LABEL } from "@/lib/labels";
 import { RATE_SCALE } from "@/lib/money/money";
+import type { Balances } from "./balances";
 import type { Report } from "./build";
 
 const MONEY = "#,##0.00";
@@ -31,7 +32,12 @@ function addTable(ws: ExcelJS.Worksheet, columns: { header: string; width: numbe
   ws.views = [{ state: "frozen", ySplit: 1 }];
 }
 
-export async function reportToExcel(report: Report, desde: string, hasta: string): Promise<Buffer> {
+export async function reportToExcel(
+  report: Report,
+  desde: string,
+  hasta: string,
+  saldos?: { porCobrar: Balances; porPagar: Balances },
+): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = "Motores · Ventas y compras";
   wb.created = new Date();
@@ -52,7 +58,8 @@ export async function reportToExcel(report: Report, desde: string, hasta: string
   resumen.addRow(["Costo de lo vendido", n(t.costoVendido.bobCents), n(t.costoVendido.usdCents)]);
   const margen = resumen.addRow(["Margen", n(t.margen.bobCents), n(t.margen.usdCents)]);
   margen.font = { bold: true };
-  resumen.addRow([`Compras (${t.cantidadCompras})`, n(t.compras.bobCents), n(t.compras.usdCents)]);
+  resumen.addRow([`Compras con costos extra (${t.cantidadCompras})`, n(t.compras.bobCents), n(t.compras.usdCents)]);
+  resumen.addRow(["  de eso, costos extra (flete, aduana…)", n(t.costosExtra.bobCents), n(t.costosExtra.usdCents)]);
   resumen.addRow([]);
   resumen.addRow([
     "Si el tipo de cambio cambió entre la compra y la venta, el margen en Bs y en $us no es proporcional: esa diferencia es la diferencia cambiaria.",
@@ -102,11 +109,41 @@ export async function reportToExcel(report: Report, desde: string, hasta: string
       { header: "Moneda", width: 9 },
       { header: "Total (moneda original)", width: 16, fmt: MONEY },
       { header: "Tipo de cambio", width: 11, fmt: RATE },
-      { header: "Total Bs", width: 15, fmt: MONEY },
-      { header: "Total $us", width: 15, fmt: MONEY },
+      { header: "Mercadería Bs", width: 15, fmt: MONEY },
+      { header: "Mercadería $us", width: 15, fmt: MONEY },
+      { header: "Costos extra Bs", width: 15, fmt: MONEY },
+      { header: "Costos extra $us", width: 15, fmt: MONEY },
+      { header: "Costo total Bs", width: 15, fmt: MONEY },
+      { header: "Costo total $us", width: 15, fmt: MONEY },
     ],
-    report.compras.map((c) => [`C-${c.numero}`, formatDateBo(c.fecha), c.proveedor, moneda(c.moneda), n(c.totalCents), tc(c.tcE4), n(c.totalBobCents), n(c.totalUsdCents)]),
-    ["Total", "", "", "", "", "", n(t.compras.bobCents), n(t.compras.usdCents)],
+    report.compras.map((c) => [
+      `C-${c.numero}`,
+      formatDateBo(c.fecha),
+      c.proveedor,
+      moneda(c.moneda),
+      n(c.totalCents),
+      tc(c.tcE4),
+      n(c.totalBobCents),
+      n(c.totalUsdCents),
+      n(c.extrasBobCents),
+      n(c.extrasUsdCents),
+      n(c.costoTotalBobCents),
+      n(c.costoTotalUsdCents),
+    ]),
+    [
+      "Total",
+      "",
+      "",
+      "",
+      "",
+      "",
+      n(t.compras.bobCents - t.costosExtra.bobCents),
+      n(t.compras.usdCents - t.costosExtra.usdCents),
+      n(t.costosExtra.bobCents),
+      n(t.costosExtra.usdCents),
+      n(t.compras.bobCents),
+      n(t.compras.usdCents),
+    ],
   );
 
   addTable(
@@ -138,6 +175,52 @@ export async function reportToExcel(report: Report, desde: string, hasta: string
       n(m.margenUsdCents),
     ]),
   );
+
+  if (saldos) {
+    const filas = (titulo: string, quien: string, prefijo: string, b: Balances) => [
+      [titulo],
+      ["N.º", "Fecha", quien, "Vence", "Moneda", "Total", "Pagado", "Saldo", "Saldo Bs", "Saldo $us", "Estado"],
+      ...b.filas.map((f) => [
+        `${prefijo}-${f.numero}`,
+        formatDateBo(f.fecha),
+        f.nombre,
+        f.vence ? formatDateBo(f.vence) : "",
+        moneda(f.moneda),
+        n(f.totalCents),
+        n(f.pagadoCents),
+        n(f.saldoCents),
+        n(f.saldoBobCents),
+        n(f.saldoUsdCents),
+        f.vencida ? "Vencida" : "",
+      ]),
+      ["Total", "", "", "", "", "", "", "", n(b.total.bobCents), n(b.total.usdCents), ""],
+      [],
+    ];
+    const ws = wb.addWorksheet("Saldos");
+    ws.columns = [
+      { width: 8 },
+      { width: 12 },
+      { width: 30 },
+      { width: 12 },
+      { width: 9 },
+      ...Array.from({ length: 5 }, () => ({ width: 15, style: { numFmt: MONEY } })),
+      { width: 10 },
+    ];
+    ws.addRow([`Saldos pendientes al ${formatDateBo(new Date())} (no dependen del período)`]).font = { bold: true, size: 13 };
+    ws.addRow([]);
+    for (const row of [...filas("Por cobrar a clientes", "Cliente", "V", saldos.porCobrar), ...filas("Por pagar a proveedores", "Proveedor", "C", saldos.porPagar)]) {
+      const r = ws.addRow(row);
+      if (row.length === 1) r.font = { bold: true, size: 12 };
+      if (row[0] === "N.º") {
+        r.font = { bold: true, color: { argb: "FFFFFFFF" } };
+        r.fill = { type: "pattern", pattern: "solid", fgColor: { argb: TINTA } };
+      }
+      if (row[0] === "Total") {
+        r.font = { bold: true };
+        r.fill = { type: "pattern", pattern: "solid", fgColor: { argb: BANCO } };
+      }
+    }
+  }
 
   return Buffer.from(await wb.xlsx.writeBuffer());
 }

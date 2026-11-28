@@ -113,7 +113,7 @@ Registrar una compra (proveedor, motores o repuestos, moneda, tipo de cambio) �
 | 2 | Compras, ventas y stock | Formularios con moneda y tipo de cambio; stock automático | complete | - | 1 | [fase-2](../plans/fase-2-compras-ventas-stock.plan.md) |
 | 3 | Reportes Excel y PDF | Ventas, compras y margen por rango en Bs y USD | complete | con 4 | 2 | [fase-3](../plans/fase-3-reportes.plan.md) |
 | 4 | Panel e inventario | Resumen del mes, stock actual, motores en stock con su costo | complete | con 3 | 2 | [fase-4](../plans/fase-4-panel-e-inventario.plan.md) |
-| 5 | Crédito y costos extra | Pagos parciales, cuentas por cobrar y pagar, costos de importación | pending | - | 3, 4 | - |
+| 5 | Crédito y costos extra | Pagos parciales, cuentas por cobrar y pagar, costos de importación | complete | - | 3, 4 | [fase-5](../plans/fase-5-credito-y-costos-extra.plan.md) |
 
 ### Detalle de fases
 

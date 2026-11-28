@@ -130,3 +130,72 @@ export function ResumenTotal({ totalCents, cabecera, incompleto }: { totalCents:
     </div>
   );
 }
+
+export type Condicion = { condicion: "CONTADO" | "CREDITO"; vence: string; anticipo: string };
+
+/** Contado o crédito; a crédito, vencimiento y anticipo (en la moneda de la operación). */
+export function CamposCondicion({
+  valor,
+  onChange,
+  moneda,
+  hoy,
+  totalCents,
+}: {
+  valor: Condicion;
+  onChange: (v: Condicion) => void;
+  moneda: Currency;
+  hoy: string;
+  totalCents: number;
+}) {
+  const anticipo = valor.anticipo.trim() ? centsOrNull(valor.anticipo) : 0;
+  return (
+    <div className="space-y-4">
+      <fieldset>
+        <legend className="etiqueta">Condición de pago</legend>
+        <div className="grid grid-cols-2 gap-2 sm:max-w-sm">
+          {(["CONTADO", "CREDITO"] as const).map((c) => (
+            <label
+              key={c}
+              className={`boton min-h-11 border ${
+                valor.condicion === c ? "border-tinta bg-tinta text-white" : "border-filete bg-carton text-tinta"
+              }`}
+            >
+              <input
+                type="radio"
+                name="condicion"
+                value={c}
+                checked={valor.condicion === c}
+                onChange={() => onChange({ ...valor, condicion: c })}
+                className="sr-only"
+              />
+              {c === "CONTADO" ? "Contado" : "A crédito"}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {valor.condicion === "CREDITO" && (
+        <div className="grid gap-4 rounded-md bg-banco p-4 sm:grid-cols-3">
+          <label className="block">
+            <span className="etiqueta">Vence el (opcional)</span>
+            <input type="date" className="campo" min={hoy} value={valor.vence} onChange={(e) => onChange({ ...valor, vence: e.target.value })} />
+          </label>
+          <label className="block">
+            <span className="etiqueta">Anticipo ({moneda === "USD" ? "$us" : "Bs"}, opcional)</span>
+            <input
+              className="campo cifra"
+              inputMode="decimal"
+              value={valor.anticipo}
+              onChange={(e) => onChange({ ...valor, anticipo: e.target.value })}
+              aria-invalid={anticipo === null}
+            />
+          </label>
+          <p className="self-end pb-2 text-sm text-tinta-suave" aria-live="polite">
+            {anticipo === null
+              ? "Anticipo inválido."
+              : `Queda por pagar: ${formatMoney(Math.max(totalCents - anticipo, 0), moneda)}`}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,54 +1,87 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyPayment,
+  averageAfterAdding,
+  averageAfterRemoving,
+  balanceCents,
   buildPurchase,
   buildSale,
+  engineCostBoth,
+  isOverdue,
   lineMarginBoth,
-  movingAverageCost,
   OperationError,
-  removeFromAverage,
+  prorate,
   type EngineForSale,
   type PartForSale,
 } from "./rules";
 
 const TC_696 = 69600;
 
-describe("costo promedio ponderado", () => {
-  it("con stock 0 el promedio es el costo de la compra", () => {
-    expect(movingAverageCost(0, 0, 5, 1000)).toBe(1000);
-    expect(movingAverageCost(0, 777, 5, 1000)).toBe(1000);
+describe("costo promedio ponderado (por costo total de lo que entra)", () => {
+  it("con stock 0 el promedio es el costo de lo que entra", () => {
+    expect(averageAfterAdding(0, 0, 5, 5000)).toBe(1000);
+    expect(averageAfterAdding(0, 777, 5, 5000)).toBe(1000);
   });
 
   it("pondera por cantidad", () => {
-    expect(movingAverageCost(2, 10000, 2, 20000)).toBe(15000);
-    expect(movingAverageCost(3, 10000, 1, 20000)).toBe(12500);
+    expect(averageAfterAdding(2, 10000, 2, 40000)).toBe(15000);
+    expect(averageAfterAdding(3, 10000, 1, 20000)).toBe(12500);
   });
 
   it("redondea al centavo con redondeo bancario", () => {
-    // (1×100 + 2×101) / 3 = 100,666… → 101
-    expect(movingAverageCost(1, 100, 2, 101)).toBe(101);
-    // (1×1 + 1×2) / 2 = 1,5 → 2 (par)
-    expect(movingAverageCost(1, 1, 1, 2)).toBe(2);
-    // (1×2 + 1×3) / 2 = 2,5 → 2 (par)
-    expect(movingAverageCost(1, 2, 1, 3)).toBe(2);
+    expect(averageAfterAdding(1, 100, 2, 202)).toBe(101); // 100,666…
+    expect(averageAfterAdding(1, 1, 1, 2)).toBe(2); // 1,5 → 2
+    expect(averageAfterAdding(1, 2, 1, 3)).toBe(2); // 2,5 → 2
+    expect(averageAfterAdding(0, 0, 3, 1000)).toBe(333); // costo que no es múltiplo de la cantidad
   });
 
   it("quitar una compra devuelve el promedio anterior", () => {
-    const avg = movingAverageCost(2, 10000, 2, 20000); // 4 unidades a 150
-    expect(removeFromAverage(4, avg, 2, 20000)).toBe(10000);
+    expect(averageAfterRemoving(4, 15000, 2, 40000)).toBe(10000);
   });
 
   it("si no queda stock conserva el último promedio", () => {
-    expect(removeFromAverage(2, 15000, 2, 20000)).toBe(15000);
+    expect(averageAfterRemoving(2, 15000, 2, 40000)).toBe(15000);
   });
 
   it("nunca devuelve un promedio negativo", () => {
-    expect(removeFromAverage(3, 100, 2, 10000)).toBe(0);
+    expect(averageAfterRemoving(3, 100, 2, 20000)).toBe(0);
   });
 
   it("rechaza datos inválidos", () => {
-    expect(() => movingAverageCost(-1, 0, 1, 1)).toThrow(OperationError);
-    expect(() => movingAverageCost(0, 0, 0, 1)).toThrow(OperationError);
-    expect(() => removeFromAverage(1, 100, 2, 100)).toThrow(OperationError);
+    expect(() => averageAfterAdding(-1, 0, 1, 1)).toThrow(OperationError);
+    expect(() => averageAfterAdding(0, 0, 0, 1)).toThrow(OperationError);
+    expect(() => averageAfterRemoving(1, 100, 2, 200)).toThrow(OperationError);
+  });
+});
+
+describe("prorrateo", () => {
+  it("reparte exacto con el método del resto mayor", () => {
+    expect(prorate(100, [1, 1, 1])).toEqual([34, 33, 33]);
+    expect(prorate(1000, [480000, 290000, 360000])).toEqual([425, 257, 318]);
+  });
+
+  it("la suma siempre es el total", () => {
+    const parts = prorate(20057, [480000, 36000]);
+    expect(parts.reduce((a, b) => a + b, 0)).toBe(20057);
+  });
+
+  it("si todos los pesos son cero reparte parejo", () => {
+    expect(prorate(10, [0, 0])).toEqual([5, 5]);
+    expect(prorate(0, [3, 4])).toEqual([0, 0]);
+    expect(prorate(5, [])).toEqual([]);
+  });
+
+  it("rechaza totales o pesos negativos", () => {
+    expect(() => prorate(-1, [1])).toThrow(OperationError);
+    expect(() => prorate(1, [-1, 2])).toThrow(OperationError);
+  });
+});
+
+describe("costo de un motor", () => {
+  it("es su compra con el TC de la compra más su parte de costos extra", () => {
+    expect(
+      engineCostBoth({ subtotalCents: 480000, currency: "USD", rateE4: TC_696, extraBobCents: 70000, extraUsdCents: 10057 }),
+    ).toEqual({ bobCents: 3410800, usdCents: 490057 });
   });
 });
 
@@ -64,7 +97,33 @@ describe("armar una compra", () => {
     });
     expect(p.totalCents).toBe(480000 + 36000);
     expect(p.lines[0]).toMatchObject({ quantity: 1, subtotalCents: 480000, unitCost: { usdCents: 480000, bobCents: 3340800 } });
-    expect(p.lines[1]).toMatchObject({ quantity: 3, subtotalCents: 36000, unitCost: { usdCents: 12000, bobCents: 83520 } });
+    expect(p.lines[1]).toMatchObject({ quantity: 3, subtotalCents: 36000, landed: { usdCents: 36000, bobCents: 250560 } });
+    expect(p.extrasTotal).toEqual({ bobCents: 0, usdCents: 0 });
+  });
+
+  it("prorratea los costos extra (cada uno con su TC) según el subtotal de cada línea", () => {
+    const p = buildPurchase({
+      currency: "USD",
+      rateE4: TC_696,
+      lines: [
+        { kind: "MOTOR", serialNumber: "1KD-1", unitCostCents: 480000 },
+        { kind: "REPUESTO", sparePartKey: "EMP-1KD", quantity: 3, unitCostCents: 12000 },
+      ],
+      extras: [
+        { cents: 70000, currency: "BOB", rateE4: TC_696 }, // flete Bs 700 = $us 100,57
+        { cents: 10000, currency: "USD", rateE4: 70000 }, // aduana $us 100 = Bs 700 (a 7,00)
+      ],
+    });
+    expect(p.extrasTotal).toEqual({ bobCents: 140000, usdCents: 20057 });
+    // $us 200,57 en proporción 480:36 = 186,5767 y 13,9933 → el centavo que sobra va a la primera línea.
+    expect(p.lines[0]).toMatchObject({ extra: { bobCents: 130233, usdCents: 18658 }, landed: { bobCents: 3471033, usdCents: 498658 } });
+    expect(p.lines[1]).toMatchObject({ extra: { bobCents: 9767, usdCents: 1399 }, landed: { bobCents: 260327, usdCents: 37399 } });
+  });
+
+  it("valida los costos extra", () => {
+    const base = { currency: "USD" as const, rateE4: TC_696, lines: [{ kind: "MOTOR" as const, serialNumber: "A", unitCostCents: 1 }] };
+    expect(() => buildPurchase({ ...base, extras: [{ cents: 0, currency: "BOB", rateE4: TC_696 }] })).toThrow(OperationError);
+    expect(() => buildPurchase({ ...base, extras: [{ cents: 100, currency: "BOB", rateE4: 0 }] })).toThrow(OperationError);
   });
 
   it("exige al menos una línea", () => {
@@ -98,31 +157,21 @@ describe("armar una compra", () => {
 
   it("valida cantidades y costos", () => {
     expect(() =>
-      buildPurchase({
-        currency: "BOB",
-        rateE4: TC_696,
-        lines: [{ kind: "REPUESTO", sparePartKey: "X", quantity: 0, unitCostCents: 100 }],
-      }),
+      buildPurchase({ currency: "BOB", rateE4: TC_696, lines: [{ kind: "REPUESTO", sparePartKey: "X", quantity: 0, unitCostCents: 100 }] }),
     ).toThrow(OperationError);
     expect(() =>
-      buildPurchase({
-        currency: "BOB",
-        rateE4: TC_696,
-        lines: [{ kind: "REPUESTO", sparePartKey: "X", quantity: 1, unitCostCents: -1 }],
-      }),
+      buildPurchase({ currency: "BOB", rateE4: TC_696, lines: [{ kind: "REPUESTO", sparePartKey: "X", quantity: 1, unitCostCents: -1 }] }),
     ).toThrow(OperationError);
   });
 });
 
 describe("armar una venta", () => {
   const engines: EngineForSale[] = [
-    { id: "e1", serialNumber: "1KD-1", status: "EN_STOCK", cost: { cents: 480000, currency: "USD", rateE4: TC_696 } },
-    { id: "e2", serialNumber: "QR25-1", status: "VENDIDO", cost: { cents: 290000, currency: "USD", rateE4: TC_696 } },
-    { id: "e3", serialNumber: "SIN-COMPRA", status: "EN_STOCK", cost: null },
+    { id: "e1", serialNumber: "1KD-1", status: "EN_STOCK", costBoth: { bobCents: 3340800, usdCents: 480000 } },
+    { id: "e2", serialNumber: "QR25-1", status: "VENDIDO", costBoth: { bobCents: 2018400, usdCents: 290000 } },
+    { id: "e3", serialNumber: "SIN-COMPRA", status: "EN_STOCK", costBoth: null },
   ];
-  const parts: PartForSale[] = [
-    { id: "p1", sku: "EMP-1KD", stock: 3, avgCostBobCents: 85000, avgCostUsdCents: 12057 },
-  ];
+  const parts: PartForSale[] = [{ id: "p1", sku: "EMP-1KD", stock: 3, avgCostBobCents: 85000, avgCostUsdCents: 12057 }];
 
   it("calcula el total y la foto de costo de cada línea en Bs y USD", () => {
     const s = buildSale(
@@ -137,9 +186,7 @@ describe("armar una venta", () => {
       { engines, parts },
     );
     expect(s.totalCents).toBe(650000 + 32000);
-    // Motor: costo de su compra, USD 4.800 a 6,96 = Bs 33.408
     expect(s.lines[0]).toMatchObject({ quantity: 1, subtotalCents: 650000, costBobCents: 3340800, costUsdCents: 480000 });
-    // Repuesto: cantidad × costo promedio en cada moneda
     expect(s.lines[1]).toMatchObject({ quantity: 2, subtotalCents: 32000, costBobCents: 170000, costUsdCents: 24114 });
   });
 
@@ -207,5 +254,54 @@ describe("margen de una línea de venta", () => {
       { costBobCents: 3340800, costUsdCents: 480000 },
     );
     expect(m).toEqual({ bobCents: 4615000 - 3340800, usdCents: 170000 });
+  });
+});
+
+describe("pagos y saldos", () => {
+  it("el saldo es el total menos los pagos vigentes", () => {
+    expect(
+      balanceCents(100000, [
+        { appliedCents: 30000, status: "REGISTRADA" },
+        { appliedCents: 20000, status: "ANULADA" },
+      ]),
+    ).toBe(70000);
+    expect(balanceCents(100000, [])).toBe(100000);
+  });
+
+  it("un pago en la misma moneda se aplica tal cual", () => {
+    expect(applyPayment({ balanceCents: 100000, opCurrency: "USD", payCurrency: "USD", amountCents: 50000, rateE4: TC_696 })).toBe(50000);
+  });
+
+  it("un pago en otra moneda se aplica convertido con el TC del pago", () => {
+    // Saldo $us 1.000; paga Bs 3.480 a 6,96 → $us 500
+    expect(applyPayment({ balanceCents: 100000, opCurrency: "USD", payCurrency: "BOB", amountCents: 348000, rateE4: TC_696 })).toBe(50000);
+  });
+
+  it("no acepta pagar más que el saldo", () => {
+    expect(() => applyPayment({ balanceCents: 50000, opCurrency: "USD", payCurrency: "USD", amountCents: 60000, rateE4: TC_696 })).toThrow(
+      /saldo/,
+    );
+  });
+
+  it("tolera 1 centavo de redondeo al pagar todo el saldo en otra moneda", () => {
+    // Bs 232,02 a 6,96 = $us 33,336… → 33,34; el saldo era 33,33
+    expect(applyPayment({ balanceCents: 3333, opCurrency: "USD", payCurrency: "BOB", amountCents: 23202, rateE4: TC_696 })).toBe(3333);
+  });
+
+  it("rechaza montos no positivos o tipo de cambio inválido", () => {
+    expect(() => applyPayment({ balanceCents: 100, opCurrency: "BOB", payCurrency: "BOB", amountCents: 0, rateE4: TC_696 })).toThrow(
+      OperationError,
+    );
+    expect(() => applyPayment({ balanceCents: 100, opCurrency: "BOB", payCurrency: "USD", amountCents: 10, rateE4: 0 })).toThrow(
+      OperationError,
+    );
+  });
+
+  it("una cuenta está vencida si pasó la fecha y tiene saldo", () => {
+    const ayer = new Date("2026-11-27T16:00:00Z");
+    expect(isOverdue(ayer, 100, "2026-11-28")).toBe(true);
+    expect(isOverdue(ayer, 0, "2026-11-28")).toBe(false);
+    expect(isOverdue(new Date("2026-11-28T16:00:00Z"), 100, "2026-11-28")).toBe(false);
+    expect(isOverdue(null, 100, "2026-11-28")).toBe(false);
   });
 });

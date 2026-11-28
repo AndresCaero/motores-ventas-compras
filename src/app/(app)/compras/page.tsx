@@ -75,6 +75,11 @@ async function Lista({ searchParams }: { searchParams: PageProps<"/compras">["se
                   </td>
                   <td>
                     <EstadoOperacion status={c.status} />
+                    {c.status === "REGISTRADA" && c.saldoCents > 0 && (
+                      <span className="mt-1 block text-xs font-semibold whitespace-nowrap text-alerta">
+                        Se debe <Monto cents={c.saldoCents} currency={c.currency} />
+                      </span>
+                    )}
                   </td>
                 </tr>
               ))}

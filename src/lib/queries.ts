@@ -1,8 +1,10 @@
 import "server-only";
 import { prisma } from "@/lib/db";
-import { dayRange, lastMonths, monthBounds } from "@/lib/fechas";
-import { parseRate, toBothCurrencies } from "@/lib/money/money";
+import { dayRange, lastMonths, monthBounds, todayLaPaz } from "@/lib/fechas";
+import { parseRate, sumCents, toBothCurrencies } from "@/lib/money/money";
+import { balanceCents, engineCostBoth } from "@/lib/operations/rules";
 import { lastExchangeRate } from "@/lib/operations/service";
+import { buildBalances, type BalanceInput } from "@/lib/reports/balances";
 import { buildReport, type PurchaseInput, type SaleInput } from "@/lib/reports/build";
 import { monthlySeries, stockValuation } from "@/lib/dashboard";
 
@@ -41,29 +43,46 @@ export async function saleFormOptions() {
 //  Listas y detalle
 // ---------------------------------------------------------------------
 
+const paymentsSummary = { select: { appliedCents: true, status: true } } as const;
+
 export async function listPurchases(desde: string, hasta: string) {
   const rows = await prisma.purchase.findMany({
     where: { date: dayRange(desde, hasta) },
-    include: { supplier: { select: { name: true } }, _count: { select: { items: true } } },
+    include: { supplier: { select: { name: true } }, _count: { select: { items: true } }, payments: paymentsSummary },
     orderBy: [{ date: "desc" }, { number: "desc" }],
   });
   return rows.map((p) => {
     const rateE4 = parseRate(p.exchangeRate);
-    return { ...p, rateE4, both: toBothCurrencies({ cents: p.totalCents, currency: p.currency }, rateE4) };
+    return {
+      ...p,
+      rateE4,
+      both: toBothCurrencies({ cents: p.totalCents, currency: p.currency }, rateE4),
+      saldoCents: balanceCents(p.totalCents, p.payments),
+    };
   });
 }
 
 export async function listSales(desde: string, hasta: string) {
   const rows = await prisma.sale.findMany({
     where: { date: dayRange(desde, hasta) },
-    include: { customer: { select: { name: true } }, _count: { select: { items: true } } },
+    include: { customer: { select: { name: true } }, _count: { select: { items: true } }, payments: paymentsSummary },
     orderBy: [{ date: "desc" }, { number: "desc" }],
   });
   return rows.map((s) => {
     const rateE4 = parseRate(s.exchangeRate);
-    return { ...s, rateE4, both: toBothCurrencies({ cents: s.totalCents, currency: s.currency }, rateE4) };
+    return {
+      ...s,
+      rateE4,
+      both: toBothCurrencies({ cents: s.totalCents, currency: s.currency }, rateE4),
+      saldoCents: balanceCents(s.totalCents, s.payments),
+    };
   });
 }
+
+const paymentsDetail = () => ({
+  include: { createdBy: { select: { name: true } } },
+  orderBy: [{ date: "asc" as const }, { createdAt: "asc" as const }],
+});
 
 export async function getPurchase(id: string) {
   const p = await prisma.purchase.findUnique({
@@ -73,9 +92,20 @@ export async function getPurchase(id: string) {
       createdBy: { select: { name: true } },
       annulledBy: { select: { name: true } },
       items: { include: { engine: true, sparePart: true }, orderBy: { id: "asc" } },
+      extraCosts: { orderBy: { id: "asc" } },
+      payments: paymentsDetail(),
     },
   });
-  return p ? { ...p, rateE4: parseRate(p.exchangeRate) } : null;
+  if (!p) return null;
+  return {
+    ...p,
+    rateE4: parseRate(p.exchangeRate),
+    saldoCents: balanceCents(p.totalCents, p.payments),
+    extras: p.extraCosts.map((x) => {
+      const rateE4 = parseRate(x.exchangeRate);
+      return { ...x, rateE4, both: toBothCurrencies({ cents: x.amountCents, currency: x.currency }, rateE4) };
+    }),
+  };
 }
 
 export async function getSale(id: string) {
@@ -86,9 +116,10 @@ export async function getSale(id: string) {
       createdBy: { select: { name: true } },
       annulledBy: { select: { name: true } },
       items: { include: { engine: true, sparePart: true }, orderBy: { id: "asc" } },
+      payments: paymentsDetail(),
     },
   });
-  return s ? { ...s, rateE4: parseRate(s.exchangeRate) } : null;
+  return s ? { ...s, rateE4: parseRate(s.exchangeRate), saldoCents: balanceCents(s.totalCents, s.payments) } : null;
 }
 
 // ---------------------------------------------------------------------
@@ -99,6 +130,8 @@ const engineWithCost = {
   purchaseItem: {
     select: {
       subtotalCents: true,
+      extraBobCents: true,
+      extraUsdCents: true,
       purchase: { select: { id: true, number: true, currency: true, exchangeRate: true, status: true, date: true } },
     },
   },
@@ -111,11 +144,12 @@ export async function inventory() {
   ]);
   const enginesOut = engines.map((e) => {
     const pi = e.purchaseItem;
-    const cost =
+    // Costo del motor: su compra con el TC de la compra + su parte de flete, aduana, etc.
+    const costBoth =
       pi && pi.purchase.status === "REGISTRADA"
-        ? { cents: pi.subtotalCents, currency: pi.purchase.currency, rateE4: parseRate(pi.purchase.exchangeRate) }
+        ? engineCostBoth({ ...pi, currency: pi.purchase.currency, rateE4: parseRate(pi.purchase.exchangeRate) })
         : null;
-    return { ...e, cost, costBoth: cost ? toBothCurrencies(cost, cost.rateE4) : null };
+    return { ...e, costBoth };
   });
   return {
     engines: enginesOut,
@@ -140,6 +174,38 @@ export async function listUsers() {
 }
 
 // ---------------------------------------------------------------------
+//  Saldos (cuentas por cobrar y por pagar)
+// ---------------------------------------------------------------------
+
+/** Saldos pendientes al día de hoy: ventas por cobrar y compras por pagar. */
+export async function balancesData() {
+  const [sales, purchases] = await Promise.all([
+    prisma.sale.findMany({ where: { status: "REGISTRADA" }, include: { customer: { select: { name: true } }, payments: paymentsSummary } }),
+    prisma.purchase.findMany({ where: { status: "REGISTRADA" }, include: { supplier: { select: { name: true } }, payments: paymentsSummary } }),
+  ]);
+  const input = (
+    o: { id: string; number: number; date: Date; dueDate: Date | null; currency: "BOB" | "USD"; exchangeRate: { toString(): string }; totalCents: number; status: string; payments: { appliedCents: number; status: string }[] },
+    party: string,
+  ): BalanceInput => ({
+    id: o.id,
+    number: o.number,
+    date: o.date,
+    dueDate: o.dueDate,
+    party,
+    currency: o.currency,
+    rateE4: parseRate(o.exchangeRate),
+    totalCents: o.totalCents,
+    status: o.status,
+    payments: o.payments,
+  });
+  const hoy = todayLaPaz();
+  return {
+    porCobrar: buildBalances(sales.map((s) => input(s, s.customer.name)), hoy),
+    porPagar: buildBalances(purchases.map((p) => input(p, p.supplier.name)), hoy),
+  };
+}
+
+// ---------------------------------------------------------------------
 //  Reportes y panel
 // ---------------------------------------------------------------------
 
@@ -152,7 +218,7 @@ async function reportInputs(range: { gte: Date; lt: Date }) {
     }),
     prisma.purchase.findMany({
       where: { date: range, status: "REGISTRADA" },
-      include: { supplier: { select: { name: true } } },
+      include: { supplier: { select: { name: true } }, extraCosts: true },
       orderBy: [{ date: "asc" }, { number: "asc" }],
     }),
   ]);
@@ -176,16 +242,22 @@ async function reportInputs(range: { gte: Date; lt: Date }) {
       costUsdCents: i.costUsdCents,
     })),
   }));
-  const purchaseInputs: PurchaseInput[] = purchases.map((p) => ({
-    id: p.id,
-    number: p.number,
-    date: p.date,
-    supplier: p.supplier.name,
-    currency: p.currency,
-    rateE4: parseRate(p.exchangeRate),
-    totalCents: p.totalCents,
-    status: p.status,
-  }));
+  const purchaseInputs: PurchaseInput[] = purchases.map((p) => {
+    // Cada costo extra se convierte con su propio tipo de cambio.
+    const extras = p.extraCosts.map((x) => toBothCurrencies({ cents: x.amountCents, currency: x.currency }, parseRate(x.exchangeRate)));
+    return {
+      id: p.id,
+      number: p.number,
+      date: p.date,
+      supplier: p.supplier.name,
+      currency: p.currency,
+      rateE4: parseRate(p.exchangeRate),
+      totalCents: p.totalCents,
+      status: p.status,
+      extrasBobCents: sumCents(extras.map((x) => x.bobCents)),
+      extrasUsdCents: sumCents(extras.map((x) => x.usdCents)),
+    };
+  });
   return { sales: saleInputs, purchases: purchaseInputs };
 }
 
@@ -199,12 +271,13 @@ export async function dashboardData(month: string) {
   const { hasta } = monthBounds(month);
   const monthRange = monthBounds(month);
 
-  const [series, report, inv, recentSales, recentPurchases] = await Promise.all([
+  const [series, report, inv, recentSales, recentPurchases, balances] = await Promise.all([
     reportInputs(dayRange(desde, hasta)).then((inputs) => buildReport(inputs)),
     reportData(monthRange.desde, monthRange.hasta),
     inventory(),
     prisma.sale.findMany({ take: 5, orderBy: { createdAt: "desc" }, include: { customer: { select: { name: true } } } }),
     prisma.purchase.findMany({ take: 5, orderBy: { createdAt: "desc" }, include: { supplier: { select: { name: true } } } }),
+    balancesData(),
   ]);
 
   // Más vendidos del mes por margen en Bs
@@ -219,10 +292,13 @@ export async function dashboardData(month: string) {
 
   return {
     report,
+    porCobrar: balances.porCobrar.total,
+    porCobrarVencidas: balances.porCobrar.filas.filter((f) => f.vencida).length,
+    porPagar: balances.porPagar.total,
     series: monthlySeries(
       months,
       series.ventas.map((v) => ({ date: v.fecha, bobCents: v.totalBobCents })),
-      series.compras.map((c) => ({ date: c.fecha, bobCents: c.totalBobCents })),
+      series.compras.map((c) => ({ date: c.fecha, bobCents: c.costoTotalBobCents })),
     ),
     valuation: inv.valuation,
     enginesInStock: inv.engines.filter((e) => e.status === "EN_STOCK"),

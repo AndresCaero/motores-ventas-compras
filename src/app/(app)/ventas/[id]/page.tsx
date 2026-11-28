@@ -2,14 +2,15 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { Anular } from "@/components/anular";
+import { Pagos } from "@/components/pagos";
 import { Aviso, Cargando, Doble, EstadoOperacion, Monto, TablaCaja, Volver } from "@/components/ui";
 import { requireStaff } from "@/lib/dal";
-import { formatDateBo } from "@/lib/fechas";
+import { formatDateBo, todayLaPaz } from "@/lib/fechas";
 import { PAYMENT_LABEL } from "@/lib/labels";
-import { formatRate, sumCents, toBothCurrencies } from "@/lib/money/money";
-import { lineMarginBoth } from "@/lib/operations/rules";
+import { formatRate, parseRate, sumCents, toBothCurrencies } from "@/lib/money/money";
+import { isOverdue, lineMarginBoth } from "@/lib/operations/rules";
 import { getSale } from "@/lib/queries";
-import { anularVenta } from "../actions";
+import { anularCobro, anularVenta, registrarCobro } from "../actions";
 
 export const metadata: Metadata = { title: "Venta" };
 
@@ -47,11 +48,17 @@ async function Detalle({ params }: { params: PageProps<"/ventas/[id]">["params"]
           <h1 className="text-2xl font-semibold sm:text-3xl">Venta V-{v.number}</h1>
           <p className="mt-1 text-tinta-suave">
             {v.customer.name}
-            {v.customer.ciNit ? ` (${v.customer.ciNit})` : ""} · {formatDateBo(v.date)} · {PAYMENT_LABEL[v.paymentMethod]} ·
+            {v.customer.ciNit ? ` (${v.customer.ciNit})` : ""} · {formatDateBo(v.date)} ·{" "}
+            {v.terms === "CREDITO" ? `a crédito${v.dueDate ? `, vence el ${formatDateBo(v.dueDate)}` : ""}` : PAYMENT_LABEL[v.paymentMethod]} ·
             registrada por {v.createdBy.name}
           </p>
         </div>
-        <EstadoOperacion status={v.status} />
+        <span className="flex flex-col items-end gap-1">
+          <EstadoOperacion status={v.status} />
+          {v.status === "REGISTRADA" && isOverdue(v.dueDate, v.saldoCents, todayLaPaz()) && (
+            <span className="rounded-full bg-alerta-claro px-2.5 py-0.5 text-xs font-semibold text-alerta">Vencida</span>
+          )}
+        </span>
       </div>
 
       {v.status === "ANULADA" && (
@@ -144,6 +151,35 @@ async function Detalle({ params }: { params: PageProps<"/ventas/[id]">["params"]
       )}
 
       {v.notes && <p className="text-tinta-suave">Notas: {v.notes}</p>}
+
+      {v.status === "REGISTRADA" && (
+        <Pagos
+          opId={v.id}
+          que="venta"
+          opMoneda={v.currency}
+          opTcE4={v.rateE4}
+          totalCents={v.totalCents}
+          saldoCents={v.saldoCents}
+          hoy={todayLaPaz()}
+          puedeRegistrar
+          puedeAnular={esAdmin}
+          registrar={registrarCobro}
+          anular={anularCobro}
+          pagos={v.payments.map((p) => ({
+            id: p.id,
+            fecha: formatDateBo(p.date),
+            moneda: p.currency,
+            tcE4: parseRate(p.exchangeRate),
+            montoCents: p.amountCents,
+            aplicadoCents: p.appliedCents,
+            metodo: p.method,
+            notas: p.notes,
+            anulado: p.status === "ANULADA",
+            motivo: p.annulReason,
+            registradoPor: p.createdBy.name,
+          }))}
+        />
+      )}
 
       {esAdmin && v.status === "REGISTRADA" && <Anular id={v.id} que="venta" accion={anularVenta} />}
     </div>

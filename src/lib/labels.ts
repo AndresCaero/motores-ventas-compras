@@ -38,3 +38,15 @@ export const CURRENCY_LABEL: Record<string, string> = {
   BOB: "Bs",
   USD: "$us",
 };
+
+export const EXTRA_LABEL: Record<string, string> = {
+  FLETE: "Flete",
+  ADUANA: "Aduana",
+  TRANSPORTE: "Transporte interno",
+  OTRO: "Otro",
+};
+
+export const TERMS_LABEL: Record<string, string> = {
+  CONTADO: "Contado",
+  CREDITO: "Crédito",
+};

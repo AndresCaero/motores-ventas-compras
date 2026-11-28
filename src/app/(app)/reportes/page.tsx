@@ -51,7 +51,7 @@ async function Contenido({ searchParams }: { searchParams: PageProps<"/reportes"
           { k: `Ventas (${t.cantidadVentas})`, v: t.ventas },
           { k: "Costo de lo vendido", v: t.costoVendido },
           { k: "Margen", v: t.margen, tono: "text-ok" },
-          { k: `Compras (${t.cantidadCompras})`, v: t.compras },
+          { k: `Compras con extras (${t.cantidadCompras})`, v: t.compras },
         ].map((d) => (
           <div key={d.k} className="bg-carton px-5 py-4">
             <dt className="text-sm font-semibold text-tinta-suave">{d.k}</dt>
@@ -137,7 +137,9 @@ async function Contenido({ searchParams }: { searchParams: PageProps<"/reportes"
                   <th>Proveedor</th>
                   <th className="num">Total</th>
                   <th className="num">TC</th>
-                  <th className="num">Total Bs / $us</th>
+                  <th className="num">Mercadería Bs / $us</th>
+                  <th className="num">Costos extra</th>
+                  <th className="num">Costo total</th>
                 </tr>
               </thead>
               <tbody>
@@ -157,12 +159,24 @@ async function Contenido({ searchParams }: { searchParams: PageProps<"/reportes"
                     <td className="num">
                       <Doble bobCents={c.totalBobCents} usdCents={c.totalUsdCents} />
                     </td>
+                    <td className="num">
+                      {c.extrasBobCents > 0 ? <Doble bobCents={c.extrasBobCents} usdCents={c.extrasUsdCents} /> : "—"}
+                    </td>
+                    <td className="num font-semibold">
+                      <Doble bobCents={c.costoTotalBobCents} usdCents={c.costoTotalUsdCents} />
+                    </td>
                   </tr>
                 ))}
               </tbody>
               <tfoot>
                 <tr>
                   <td colSpan={5}>Total</td>
+                  <td className="num">
+                    <Doble bobCents={t.compras.bobCents - t.costosExtra.bobCents} usdCents={t.compras.usdCents - t.costosExtra.usdCents} />
+                  </td>
+                  <td className="num">
+                    <Doble bobCents={t.costosExtra.bobCents} usdCents={t.costosExtra.usdCents} />
+                  </td>
                   <td className="num">
                     <Doble bobCents={t.compras.bobCents} usdCents={t.compras.usdCents} />
                   </td>
