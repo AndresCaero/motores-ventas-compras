@@ -34,6 +34,14 @@ pnpm db:studio
 
 Configuración: copiar `.env.example` a `.env`. Base de datos: proyecto Neon `motores-ventas-compras` (São Paulo), ramas `production` y `dev`; en local se usa `dev`.
 
+## Despliegue (Vercel)
+
+- Producción: https://motores-ventas-compras.vercel.app (proyecto Vercel `motores-ventas-compras`, equipo `acaerob-6580`). Usa la rama `production` de Neon, sin datos de ejemplo.
+- Variables en Vercel (Production): `DATABASE_URL`, `DIRECT_URL`, `BETTER_AUTH_SECRET` (distinto al local) y `BETTER_AUTH_URL` (la URL de arriba; sin ella el ingreso da 403 por origen no confiable).
+- Migraciones a producción: `pnpm db:deploy` con las variables de la rama `production` (nunca `migrate dev` ni `migrate reset` contra producción).
+- Primer administrador en una base vacía: `ADMIN_EMAIL=… ADMIN_NAME=… ADMIN_PASSWORD=… pnpm db:crear-admin`; la contraseña se cambia en `/cuenta`.
+- Desplegar: `vercel.cmd deploy --prod` (en PowerShell). Vercel bloquea el despliegue si el autor del commit no está en el equipo: hay que vincular GitHub en Vercel (Account Settings → Authentication). Con eso, además, cada push a `main` se despliega solo.
+
 ## Dónde está cada cosa
 
 - `src/lib/money/`: único módulo de dinero. Montos en centavos (`number` entero), tipo de cambio como entero en diezmilésimas (`rateE4`, 6,9600 → 69600), conversión con `bigint` y redondeo bancario.
